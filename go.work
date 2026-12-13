@@ -1,0 +1,9 @@
+// Workspace for developing Devpeek: the CLI, the Go middleware (its own
+// module, so apps can import it without the CLI's dependencies) and the demo.
+go 1.26.0
+
+use (
+	.
+	./examples/demo
+	./middleware
+)

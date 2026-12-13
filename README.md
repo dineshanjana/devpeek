@@ -1,0 +1,558 @@
+# Devpeek
+
+[![CI](https://github.com/dineshanjana/devpeek/actions/workflows/ci.yml/badge.svg)](https://github.com/dineshanjana/devpeek/actions/workflows/ci.yml)
+[![Go Reference](https://pkg.go.dev/badge/github.com/dineshanjana/devpeek/middleware.svg)](https://pkg.go.dev/github.com/dineshanjana/devpeek/middleware)
+[![License: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](LICENSE)
+
+**A local flight recorder for browser traffic, searchable by you and your AI agent.**
+
+AI coding agents can read your code, but they can't see your running app. Devpeek records the network traffic of a Chrome window while you use your app, then lets you (or your agent) ask what happened:
+
+```text
+$ devpeek errors
+ID  TIME      METHOD  STATUS  DUR    TYPE   URL
+#7  09:17:45  PATCH   500     141ms  fetch  localhost:8089/api/profile
+#8  09:17:45  GET     CORS     10ms  fetch  localhost:8089/api/no-cors  CORS MissingAllowOriginHeader · net::ERR_FAILED
+
+$ devpeek inspect 7
+#7  PATCH http://localhost:8089/api/profile
+  status     500 Internal Server Error
+  sent by    src/components/ProfileForm.tsx:58 (handleSave)
+  ...
+Request body
+  { "display_name": "Sam", "dob": "10-12-1995" }
+Response body
+  { "error": "invalid date format, expected YYYY-MM-DD" }
+```
+
+* **Passive recording.** Use your app normally and every request is kept: across tabs, reloads and navigations.
+* **Request → source line.** Each request shows the line of *your* code that sent it, resolved through your dev server's source maps.
+* **Built for agents.** A read-only MCP server lets Claude Code, Codex and other MCP clients query traffic, and `expect_request` lets an agent **verify its own fix** against real traffic.
+* **Full stack.** Connect your backend and each request shows the handler, queries and log lines it caused.
+* **Traffic → code.** Turn what you clicked through into an OpenAPI spec, TypeScript/Zod/Go types, tests, fixtures and a mock API, and catch frontend/backend contract bugs before they ship.
+* **Local and private.** Nothing leaves your machine. Secrets are redacted before anything reaches an agent.
+
+Works with Chromium browsers (Chrome, Edge, Brave) on Windows, macOS and Linux.
+
+---
+
+## Install
+
+Devpeek needs Chrome, Edge, Brave or Chromium.
+
+**Prebuilt binaries** for Windows, macOS and Linux (amd64 and arm64) are on the [Releases page](https://github.com/dineshanjana/devpeek/releases). Download the archive for your system and put `devpeek` (or `devpeek.exe`) on your `PATH`.
+
+**With Go** (1.26 or newer):
+
+```bash
+go install github.com/dineshanjana/devpeek/cmd/devpeek@latest
+```
+
+Check it works with `devpeek --version`.
+
+## Quick start
+
+```bash
+# 1. Run your app as usual (any order)
+npm run dev            # e.g. http://localhost:3000
+go run .               # e.g. http://localhost:8080
+
+# 2. Start Devpeek: it opens a Chrome window it records
+devpeek start --open http://localhost:3000
+
+# 3. Use your app in that window, then:
+devpeek watch          # live stream
+devpeek errors         # failed requests
+devpeek inspect 42     # everything about request #42
+devpeek endpoints      # API endpoints discovered from traffic
+```
+
+Devpeek uses its own browser profile (`~/.devpeek/profile`), so log in to your app once in the Devpeek window and the login is remembered. Devpeek runs **once per computer**: start it from any terminal, and every terminal, editor window and agent uses the same recording.
+
+## Use it from AI agents (MCP)
+
+Register once; the agent starts `devpeek mcp` itself.
+
+**Claude Code** (all projects):
+
+```bash
+claude mcp add --scope user devpeek -- devpeek mcp
+```
+
+**Codex**: `~/.codex/config.toml`
+
+```toml
+[mcp_servers.devpeek]
+command = "devpeek"
+args = ["mcp"]
+```
+
+Then ask your agent: *"Saving my profile fails. Check Devpeek and fix it."*
+
+| Tool | What it returns |
+|---|---|
+| `list_tabs` | Recorded tabs with title, URL and request count |
+| `get_recent_requests` | Request summaries, filterable by method, status, host, type, tab, URL, time |
+| `get_failed_requests` | 4xx/5xx, network, CORS and blocked requests |
+| `get_request_details` | Headers, bodies, timing, redirects, failure, **`sent_by` / `called_from` source locations** and, with a [backend connected](#see-the-backend-too), **`served_by`**, backend errors and log lines |
+| `get_api_endpoints` | Endpoint patterns (`GET /api/users/:id`) with calls, errors and latency |
+| `get_network_summary` | Totals, failing endpoints and slowest requests for a time window |
+| `get_console_errors` | Console errors, uncaught exceptions and browser messages (CORS etc.) |
+| `expect_request` | Waits for the next matching request and reports whether its status matched, so the agent can verify its fix |
+| `run_doctor` | A prioritised list of problems in the captured traffic (see [`devpeek doctor`](#find-problems-devpeek-doctor)) |
+| `diff_snapshots` | What changed since a snapshot you saved before a change: fixed, regressed, new and changed endpoints |
+| `get_websocket_events` | WebSocket connections, or the messages of one connection |
+| `get_request_trace` | Full-stack timeline of one request: browser → server handler → database queries → log lines |
+| `get_backend_logs` | Backend log lines by service, level, time and text, plus the connected services |
+| `get_api_spec` | OpenAPI 3.1 for the captured endpoints, or one endpoint (see [Turn traffic into code](#turn-traffic-into-code)) |
+| `generate_types` | TypeScript, Zod or Go types for one endpoint's request, response and error bodies |
+| `check_contract` | Compares what the frontend actually sent with the Go structs that decode it, or with an OpenAPI file |
+| `get_capsule` | A [bug capsule](#share-a-bug-capsules): the user's steps, failed requests, console and backend errors. Live (`last: "2m"`) or from a capsule file |
+| `get_user_actions` | What the user did in the page: clicks, form changes (never the typed values), submits, navigations |
+| `list_sessions` | Saved [history](#history) sessions |
+| `search_history` | Search past sessions by text, method or status; one request in full with `session` + `request_id` |
+
+All tools are read-only, bounded (item and body-size limits), and **always redacted**.
+
+## Commands
+
+| Command | Description |
+|---|---|
+| `devpeek start [--open URL] [--headless] [--foreground]` | Start the daemon and managed browser (or open a tab if already running) |
+| `devpeek start --attach [port] [--all-tabs]` | Record your own debug-enabled Chrome/Edge instead ([details](#record-your-own-browser---attach)) |
+| `devpeek stop` · `status` | Stop / show status |
+| `devpeek open <url>` | Open a tab (relaunches the browser if you closed it) |
+| `devpeek tabs` | Recorded tabs |
+| `devpeek watch [filters] [--console]` | Live stream of completed requests |
+| `devpeek requests [filters]` | Captured requests |
+| `devpeek errors [filters]` | Failed requests only |
+| `devpeek search <text>` | Search URLs and captured bodies |
+| `devpeek inspect <id> [--body] [--reveal] [--json]` | Full details of one request |
+| `devpeek endpoints [--host] [--all-types]` | Discovered API endpoints |
+| `devpeek console` | Console errors and exceptions |
+| `devpeek tui` | Full-screen live view: requests, errors, endpoints and details |
+| `devpeek doctor [--format text\|md\|html\|json] [-o file]` | Problems found in the captured traffic |
+| `devpeek curl <id> [--shell bash\|powershell\|cmd]` | The request as a curl command |
+| `devpeek replay <id> [--edit] [-X] [-H] [-d] [--url]` | Send a request again (optionally edited) and compare responses |
+| `devpeek ws [id] [--follow]` | WebSocket connections and their messages |
+| `devpeek snapshot save\|list\|rm <name>` · `devpeek diff <before> [after]` | Save the current traffic, then see what a change fixed or broke |
+| `devpeek run [--name svc] -- <command>` | Run your server and record its logs (and its traces, with the middleware or OpenTelemetry) |
+| `devpeek logs [--service] [--level] [--since] [-q text] [--follow]` | Backend log lines |
+| `devpeek trace <id>` | Full-stack timeline of one request |
+| `devpeek spec [--format yaml\|json] [-o file]` | OpenAPI 3.1 spec inferred from the captured API calls |
+| `devpeek types [endpoint\|id…] [--lang ts\|zod\|go]` | Types for request, response and error bodies |
+| `devpeek test <id…> [--format playwright\|go\|http\|curl] [--errors]` | Runnable tests from captured requests |
+| `devpeek fixtures [-o dir]` | Real responses as redacted JSON fixture files |
+| `devpeek mock [--port 4010] [--latency] [--fail-rate] [--fail "M /path=503"]` | A local mock API that answers with captured responses |
+| `devpeek contract [--go dir] [--spec file] [--strict]` | Check captured requests against Go structs or an OpenAPI spec |
+| `devpeek capsule [--last 2m] [--title] [--note] [-o file] [--open] [--md]` | Save the last minutes as a [bug capsule](#share-a-bug-capsules) |
+| `devpeek capsule view\|show\|md <file>` | Open a capsule in the browser, print it, or print it as GitHub Markdown |
+| `devpeek actions [--since] [--tab]` | What you clicked, changed and submitted |
+| `devpeek screenshot [--tab] [-o file]` | Save a screenshot of a recorded tab |
+| `devpeek history [search\|show\|name\|rm]` | Past sessions saved on disk, when [history](#history) is on |
+| `devpeek agent setup claude [--scope] [--dry-run] [--remove]` | Add the [prompt hook](#agents-prompt-hook-and-instructions) to Claude Code |
+| `devpeek agent snippet [--write CLAUDE.md]` | Instructions for `CLAUDE.md` / `AGENTS.md` |
+| `devpeek reset` | Clear captured requests, console entries, user actions, screenshots and backend data |
+| `devpeek export --format json\|jsonl\|har [-o file]` | Export (redacted by default). HAR opens in Chrome DevTools, Charles, Fiddler… |
+| `devpeek mcp` | MCP server over stdio |
+| `devpeek config path\|show` | File locations / effective config |
+
+Generators (`spec`, `types`, `test`, `fixtures`, `mock`, `contract`) also take `--snapshot <name>` or `--session <history session>` to work offline.
+
+Filters: `--method POST,PATCH`, `--status 5xx|404|400-499|failed`, `--host localhost:8080`, `--type fetch,xhr,websocket`, `--tab <id>`, `--url <text>`, `--regex '^/api/v[12]/'`, `--since 5m`, `--until 1m`, `--limit N`, `--json`. Every command supports `--json`, so agents without MCP can use the CLI too.
+
+## Debugging tools
+
+### Find problems: `devpeek doctor`
+
+`doctor` reads everything captured so far and lists what's wrong, most serious first:
+
+```text
+Errors
+  ✗ PATCH localhost:8089 /api/profile fails [reliability]
+    1 of 1 calls failed: 500 ×1. Last error: invalid date format, expected YYYY-MM-DD
+Warnings
+  ! N+1 pattern: 8 calls to GET localhost:8089 /api/users/:id [performance]
+    → Fetch them in one request (a batch endpoint such as ?ids=1,2,3 …)
+  ! Slow endpoint GET localhost:8089 /api/stats [performance]
+    p95 1.3s … Almost all of it is server time (waiting 1.3s for the first byte).
+```
+
+It checks failing endpoints, CORS failures, unreachable hosts, console exceptions, duplicate requests, N+1 patterns, slow endpoints and request waterfalls, oversized or uncompressed responses, secrets in URLs, risky CORS policies, insecure cookies, missing security headers, mixed content and third-party hosts. On a local dev server, checks that only matter in production are reported as notes. `--format md` or `--format html -o report.html` writes a shareable, self-contained report (redacted). Agents use `run_doctor`.
+
+### Try a request again: `curl` and `replay`
+
+```bash
+devpeek curl 42                     # copy-paste curl command (secrets stay redacted; --reveal for real values)
+devpeek replay 42                   # send it again from the terminal and compare with the original response
+devpeek replay 42 -d '{"dob":"1995-12-10"}' --reveal   # try a fix without touching the UI
+devpeek replay 42 --edit            # edit method, URL, headers and body in your editor first
+```
+
+Replays are sent by Devpeek, not the browser, so they don't appear in the capture. Methods other than GET/HEAD/OPTIONS ask before sending (`--yes` skips the question). Redirects aren't followed.
+
+### Before and after a change: `snapshot` and `diff`
+
+```bash
+devpeek snapshot save before        # 1. while the bug happens
+# 2. change the code, repeat the same steps in the browser
+devpeek diff before                 # 3. what the change fixed, broke or changed
+```
+
+```text
+  ✓ PATCH localhost:8089 /api/profile  fixed: 500 → 200
+      request body:
+        -   "dob": "10-12-1995"
+        +   "dob": "1995-12-10"
+  ✗ GET localhost:8089 /api/no-cors  still failing: CORS MissingAllowOriginHeader
+```
+
+Snapshots are saved redacted in `~/.devpeek/snapshots/`. `diff a b` compares two snapshots. Agents use `diff_snapshots`.
+
+### WebSockets
+
+`devpeek ws` lists connections with message counts; `devpeek ws <id>` shows the messages (↑ sent, ↓ received), `--follow` streams new ones, `--grep` filters. Dev-server live-reload sockets (Vite, webpack) are ignored. Agents use `get_websocket_events`.
+
+### Terminal UI: `devpeek tui`
+
+A full-screen live view. `1` `2` `3` switch between requests, errors and endpoints; `↑` `↓` and `enter` open a request's details; `/` searches; `f` shows only fetch/XHR; `t` switches between browser tabs; `space` pauses; `c` copies the request as curl; `x` clears; `q` quits.
+
+### Record your own browser: `--attach`
+
+By default Devpeek opens its own Chrome window. To record the Chrome or Edge you already use:
+
+1. Turn on remote debugging: open `chrome://inspect/#remote-debugging` (Edge: `edge://inspect/#remote-debugging`) and enable it. Or start the browser with `--remote-debugging-port=9222 --user-data-dir=<a separate folder>`.
+2. `devpeek start --attach` finds it automatically (or `devpeek start --attach 9222`). If the browser asks, allow the connection.
+
+To protect the rest of your browsing, Devpeek then **connects only to local development tabs**: `localhost`, `127.0.0.1`, `*.localhost`, `*.test`, `*.local`, private IP addresses, plus tabs that Devpeek opened with `devpeek open` and hosts you list in `browser.local_hosts`. It never connects to other tabs, and it disconnects from a tab as soon as that tab navigates elsewhere (the tab shows as `paused`). A tab that was already open starts recording from the moment Devpeek attaches, so reload it once to capture its page load. `devpeek stop` leaves your browser running. `--all-tabs` records every tab instead.
+
+## See the backend too
+
+The browser shows *what* failed. To see *why*, connect your backend. Devpeek then links each browser request to the server work it caused:
+
+```text
+$ devpeek inspect 9
+#9  PATCH http://localhost:8089/api/profile
+  status     500 Internal Server Error
+  sent by    http://localhost:4173/app.js:11 (request)
+  served by  examples/demo/main.go:87 (main.main.func6)
+  …
+Backend
+  demo-api   PATCH localhost:8089/api/profile → 500  120ms  [exact match]
+  served by  examples/demo/main.go:87 (main.main.func6)
+  response   {"error":"invalid date format, expected YYYY-MM-DD"}
+  logs
+    14:05:30.896 ERROR demo-api  UpdateProfile: invalid date format  dob=10-12-1995 expected=YYYY-MM-DD
+
+$ devpeek trace 13
+    +0ms ██████████████████████████████ browser     24ms  GET localhost:8089/api/export
+    +8ms           ████████████         server       4ms    GET localhost:8089/api/export → 500
+                                          panic: runtime error: index out of range [0] with length 0
+    +8ms           ████████████         db           4ms      SELECT * FROM exports WHERE user_id = $1
+```
+
+There are three ways to connect a backend. Use any of them, or combine them.
+
+### 1. Any language: `devpeek run`
+
+Start your server through Devpeek. Its output still appears in your terminal unchanged; Devpeek also records it:
+
+```bash
+devpeek run -- go run ./cmd/api
+devpeek run --name web -- npm run dev
+devpeek run -- python manage.py runserver
+```
+
+Devpeek reads JSON, logfmt and plain-text log lines (including access logs) and keeps panics and stack traces together as one entry. Errors and warnings written while a browser request was in flight show up in that request's `inspect`; access-log lines (`GET /api/users 200`) link to the matching request. See them all with `devpeek logs`.
+
+`devpeek run` also sets `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_SERVICE_NAME` (only if you haven't set them), so an app that already uses OpenTelemetry sends its traces to Devpeek with no other change.
+
+### 2. Go: the middleware
+
+```go
+import devpeek "github.com/dineshanjana/devpeek/middleware"
+
+mux := http.NewServeMux()
+// …
+http.ListenAndServe(":8089", devpeek.Handler(mux))
+
+// optional: log lines tagged with the request they belong to
+slog.SetDefault(slog.New(devpeek.SlogHandler(slog.NewTextHandler(os.Stderr, nil))))
+
+// optional: database queries and outgoing calls
+sp := devpeek.StartSpan(ctx, "db", "postgres")
+sp.SetQuery("SELECT * FROM users WHERE id = $1")
+defer sp.End(err)
+client := &http.Client{Transport: devpeek.Transport(http.DefaultTransport)}
+```
+
+The middleware reports each request's route, **the handler's file and line**, status, error response body and **panics with their stack**. It adds an `X-Devpeek-Span` response header, which gives Devpeek an *exact* link between the browser request and the server request. It uses only the standard library (Go 1.23+), never blocks or fails your requests, and does nothing when Devpeek isn't running. Set `DEVPEEK_DISABLE=1` to turn it off, for example in production.
+
+### 3. OpenTelemetry (any language)
+
+Devpeek runs an OTLP/HTTP receiver on `http://127.0.0.1:4318` (JSON and protobuf, traces and logs). Point your exporter at it:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_SERVICE_NAME=api  your-server
+```
+
+Server spans with `http.request.method`, `url.path`/`http.route` and `code.filepath`/`code.lineno` give "served by"; database spans (`db.system`, `db.query.text`) show up as queries; exception events give the error and stack.
+
+### How requests are linked
+
+| Match | Meaning |
+|---|---|
+| `exact` | Proven: the `X-Devpeek-Span` response header, or the same trace ID |
+| `matched` | Same method, host and path, at the same time |
+| `during` | Other backend work that ran while the browser request was in flight, such as the Go API calls made by a **Next.js server action** or BFF route. Likely related, not proven |
+
+Log lines are linked by span or trace ID when the backend tags them (the middleware's `SlogHandler`, OpenTelemetry). Otherwise Devpeek uses access-log lines and errors written during the request.
+
+Devpeek doesn't add trace headers to your browser's requests, because a new header on a cross-origin request triggers CORS preflights your API may not allow.
+
+## Turn traffic into code
+
+The traffic you just clicked through is a precise description of your API. Devpeek turns it into specs, types, tests and mocks. Everything is generated from the **redacted** capture on your machine, and works offline from a saved snapshot (`--snapshot <name>`).
+
+```bash
+devpeek spec -o openapi.yaml                    # OpenAPI 3.1: paths, params, bodies, statuses, auth, examples
+devpeek types --lang ts -o src/api/types.ts     # or --lang zod, --lang go --package client
+devpeek types "PATCH /api/profile" --lang zod   # one endpoint (or a request ID)
+devpeek test 42                                 # Playwright API test (--format go|http|curl)
+devpeek test --errors --format go -o api_test.go   # one regression test per failed call
+devpeek fixtures -o testdata/fixtures           # real responses + index.json
+devpeek mock --latency 300ms --fail "GET /api/stats=503"   # keep working while the backend is down
+devpeek contract --go ./backend                 # what the frontend sends vs the Go structs
+```
+
+**What the inference does.** A field is required when every captured call had it. Formats (`date`, `date-time`, `email`, `uuid`, `uri`) are kept only when every value matched. `null` makes a field nullable, integers widen to numbers when decimals appear, and objects keyed by IDs become maps. Path parameters get names from the segment before them (`/users/{userId}`). Framework calls (Next.js server actions, RSC fetches, CORS preflights) are left out. Everything describes **only what was seen**, so review a spec before you publish it.
+
+**Tests from failures.** A request that failed when it was captured becomes a test that expects success, so it fails until the bug is fixed and then guards against regressions. Redacted secrets become environment variables (`AUTHORIZATION`), never literals; `--reveal` puts the real values in (don't commit the result). Shape checks use the other captured successful calls to the same endpoint.
+
+**The mock** serves the newest successful response per endpoint (exact path and query first, GraphQL by `operationName`), answers CORS preflights, and adds `X-Devpeek-Mock: request #id` to every response. Point your frontend at `http://localhost:4010`. It listens on `127.0.0.1` only and serves redacted data unless you pass `--reveal`.
+
+**Contract checks** catch the bugs that are silent in Go:
+
+```text
+✗ POST /api/invites  main.createInvite (main.go:158) → Go InviteRequest (main.go:151)
+  error   team_id  The frontend sends a string, but Go expects integer, so decoding fails.
+          got "7" · expected integer · main.go:154 · #12
+  error   sendEmail  The frontend sends "sendEmail", but Go expects "send_email": the value is silently dropped.
+          got true · fix: send_email (Go field SendEmail) · main.go:151 · #12
+```
+
+Devpeek reads your Go source (no build needed) and finds routes for `net/http` (Go 1.22 patterns), chi, gin, echo, fiber and gorilla/mux, then the struct each handler decodes into (`json.NewDecoder(r.Body).Decode`, `json.Unmarshal`, `ShouldBindJSON`, `Bind`, `BodyParser`, and helpers that receive the request). It follows `encoding/json` rules: case-insensitive keys, unknown fields dropped (or rejected with `DisallowUnknownFields`), `,string`, embedded structs, pointers, `time.Time`, and `binding`/`validate` `required` tags. With a [connected backend](#see-the-backend-too), the "served by" location picks the exact handler. `--spec openapi.yaml` checks requests and responses against a spec instead, including undocumented endpoints and status codes. `--strict` exits with status 1 on errors, for CI.
+
+## Share a bug: capsules
+
+A bug report usually loses what matters: what was clicked, which call failed, what the server said. `devpeek capsule` saves the last minutes as one **redacted** file:
+
+```bash
+devpeek capsule --title "Saving profile fails" --note "Happens after changing the date"
+```
+
+```text
+Saving profile fails 19:43:17 – 19:45:17
+  32 requests · 4 failed · 8 console errors · 6 backend errors · 7 actions · 2 screenshots
+  ✗ #8 PATCH /api/profile → 500 after clicked button "Save profile"
+  ✗ #30 POST /api/invites → 400 after clicked button "Invite teammate"
+```
+
+A capsule holds the steps you took (clicks, form changes, submits, navigations), every API call with its bodies and the source line that sent it, console errors, connected backend logs and traces, screenshots and the browser version, merged into one timeline.
+
+* `devpeek capsule view <file>` opens a self-contained viewer (no network access; the page's content security policy blocks it).
+* `devpeek capsule md <file>` prints a GitHub-ready issue body: steps to reproduce, what failed and the errors. Attach the `.json` for the details.
+* An agent reads it with `get_capsule` (or `devpeek capsule show <file> --json`).
+
+**What's recorded about your clicks.** Devpeek describes what you clicked or changed (`changed date field "Date of birth" (typed 10 characters)`), never what you typed. A select records the chosen option and a checkbox its state. Turn it off with `capture.actions: false`.
+
+**Screenshots** are taken when a request fails or the page throws, at most one every 5 seconds per tab, and kept in memory (the newest 8). `--no-screenshots` leaves them out of a capsule, and `capture.screenshots: false` turns them off. Screenshots show the page as it was, so **look at them before you share a capsule**: redaction can't hide text in an image. Agents get only their descriptions, never the images.
+
+## Agents: prompt hook and instructions
+
+```bash
+devpeek agent setup claude          # this project only (.claude/settings.local.json); --scope project|user
+devpeek agent snippet --write CLAUDE.md   # or AGENTS.md for Codex and others
+```
+
+The **Claude Code hook** runs before each prompt you send. When something failed since your last prompt, it adds one line of context, for example:
+
+```text
+[Devpeek] Browser runtime in the last 4m: 1 failed request: #8 PATCH /api/profile → 500; 2 console errors …
+```
+
+so the agent knows what broke before you explain it. It says nothing when Devpeek isn't running or nothing new failed, gives up after 2 seconds, ignores your prompt (Claude Code passes it in, but the hook never stores or sends it), and only adds a summary (the agent uses the MCP tools for details). `--dry-run` shows the change first, a `.bak` copy of the settings file is kept, and `--remove` takes it out again.
+
+The **snippet** tells agents when to use Devpeek (failed requests first, `sent_by` and `served_by` to find code, `expect_request` to verify). `--write` adds or updates a marked section and leaves the rest of the file alone.
+
+## History
+
+Captured traffic is in memory and gone after `devpeek stop`. Turn history on to keep each run on disk:
+
+```yaml
+history:
+  enabled: true
+  max_days: 14     # delete older sessions
+  max_mb: 500      # then the oldest, until under this
+```
+
+```bash
+devpeek history                          # sessions: requests, errors, hosts
+devpeek history search "invalid date"    # URLs and bodies across sessions (-m, -s, --since 7d)
+devpeek history show last --errors       # or --id 8 for one request in full
+devpeek history name "checkout bug"      # name the current session
+devpeek spec --session "checkout bug"    # generators work on past sessions too
+```
+
+Each run of the daemon is one session: a compressed JSON Lines file in `~/.devpeek/history`. Requests, console entries and user actions are **redacted before they're written**, with bodies capped at 64 KB. Successful scripts, stylesheets, images and fonts are skipped unless `static: true`. `--reveal` doesn't work on history: the secrets were never saved.
+
+## Your own rules
+
+Extend redaction and `doctor` in `config.yaml`:
+
+```yaml
+redaction:
+  patterns:                     # Go regular expressions, redacted everywhere
+    - name: customer-id
+      regex: 'CUS-[0-9]{8}'
+doctor:
+  rules:
+    - name: Payments must be fast
+      url: /api/payments/*      # substring, glob, or /regex/
+      method: POST
+      slower_ms: 800            # also: status (5xx, 400-499, failed), larger_kb, missing_header
+      severity: error           # error, warning (default), info
+      message: Checkout times out above 1s on mobile.
+      fix: Check the payment provider call in payments.go.
+```
+
+A pattern that can't be compiled stops the daemon with an error, so secrets are never silently left in. A broken doctor rule is reported as a note.
+
+## How it works
+
+```text
+Chrome (managed) ──CDP over WebSocket, 127.0.0.1──► devpeek daemon ──► local API (127.0.0.1, token)
+                                                     │                    ├─ devpeek CLI
+  connector → correlator → body fetcher → store      │                    └─ devpeek mcp ─► your agent
+  (ring buffer) → redactor → API                     │
+```
+
+* Devpeek launches Chrome with remote debugging on a random loopback port and its own profile, attaches to every tab, iframe and worker, and listens to the same DevTools Protocol events as the Network tab.
+* A **correlator** merges each request's events (including redirects, CORS failures and real sent headers) into one record.
+* Response bodies of fetch/XHR/document requests are saved **as soon as they finish**, because Chrome discards them later.
+* Records live in a **bounded in-memory ring buffer** (default 5,000 requests / 200 MB). Nothing is written to disk unless you export, save a snapshot or capsule, or turn on [history](#history), and all of those are redacted.
+
+### Next.js apps
+
+* **Server actions** are labelled `action` and named after their function. Devpeek reads the app's own build manifest (`.next/server/server-reference-manifest.json`) to show the function and where your code calls it:
+
+  ```text
+  #27  POST  200  action  localhost:3000/onboarding?step=account…  → createAccountStep()
+
+  action     createAccountStep (…/src/features/onboarding/actions.ts:76)
+  used in    …/src/features/onboarding/StepForms.tsx:63
+  ```
+
+  `inspect` shows the submitted form fields, and `--type action` lists only actions. Agents can wait for a fix with `expect_request` and `url: "action:createAccountStep"`.
+* **Router fetches** (React Server Components payloads, `?_rsc=`) are labelled `rsc` and kept out of `endpoints`, because they're page navigations, not API calls.
+* Start Devpeek in the app's folder or any folder above it (for example the folder holding both `frontend/` and `backend/`), so it can find the manifest. Devpeek also finds it from the project's resolved source maps.
+* Calls that the Next.js server makes to your backend happen outside the browser. Run the backend with `devpeek run` (or the middleware) and they appear in the action's `inspect` and `trace` as `during` spans, with the backend's errors and logs.
+
+## Privacy and security
+
+* **Local only.** Devpeek talks only to the browser it launched (or the one you attached it to) and to clients on `127.0.0.1`. No telemetry, no update checks. `replay` is the one command that sends a request, and only when you run it.
+* **Your own browser stays private.** With `--attach`, Devpeek connects only to local development tabs (see [above](#record-your-own-browser---attach)) and only to browsers on this computer.
+* **Source maps are fetched from loopback hosts only** (your dev server), never from third-party domains.
+* **Redaction on every output.** `Authorization`, `Cookie`, `Set-Cookie`, API-key headers, sensitive JSON/form fields (`password`, `token`, …), sensitive query parameters, JWTs and common API-key formats are redacted. Redaction keeps the useful clues, for example `Bearer ‹redacted JWT · aud api · exp 2026-12-10T09:00:00Z · EXPIRED›`, and every result lists which fields were hidden.
+* **MCP is always redacted.** `--reveal` exists only in the local CLI.
+* **Generators use redacted traffic.** `spec`, `types`, `test`, `fixtures` and `mock` read the same redacted export as `devpeek export`; secrets in generated tests become environment variables. The mock listens on `127.0.0.1` only.
+* **Backend data is redacted too:** log lines (`password=…`, `token: …`, JWTs, API keys), span attributes, error bodies and SQL text go through the same redaction.
+* **The OpenTelemetry receiver** listens on `127.0.0.1` only, checks the Host header and refuses browser requests. It needs no token, so any local process can send it data, just like any local process can write to your terminal. It only accepts data; it never returns captured traffic.
+* **The API is locked down:** loopback only, random token in a user-only file (`~/.devpeek/daemon.json`), Host-header check (DNS rebinding) and rejection of browser-originated requests (CSRF).
+* **Capsules, history and screenshots.** Capsules and history files contain redacted data and are saved with user-only permissions. Screenshots can't be redacted; check them before sharing a capsule, or use `--no-screenshots`. The MCP tools never return an unredacted capsule (`--reveal`) or screenshot images.
+* **The prompt hook** only asks the local daemon for a summary. It discards the prompt text Claude Code passes to it and never stores or sends it.
+* **Be aware:** anything an agent reads through MCP becomes part of that agent's conversation and is sent to its model provider, unless you use a local model. Review redaction settings before debugging apps with real personal data.
+* **Untrusted content:** captured bodies come from websites and APIs. Results are marked `untrusted_content` so agents treat them as data, not instructions.
+* Chrome's debugging port is bound to `127.0.0.1`, but any local process can control a browser that has it enabled. That's why Devpeek uses a separate profile.
+
+See [SECURITY.md](SECURITY.md) to report a vulnerability.
+
+## Configuration
+
+Optional: `~/.devpeek/config.yaml` (Windows: `%USERPROFILE%\.devpeek\config.yaml`).
+
+```yaml
+browser:
+  path: auto              # or a full path to chrome.exe / msedge.exe
+  headless: false
+  local_hosts: ["*.dev.mycompany.com"]  # with --attach: also record these hosts
+api:
+  port: 7331              # falls back to a free port if taken
+capture:
+  max_requests: 5000
+  max_memory_mb: 200
+  max_body_kb: 1024
+  body_types: [fetch, xhr, document]
+  ignore_urls: ["*/@vite/*", "*hot-update*", "*/favicon.ico"]
+redaction:                # these EXTEND the built-in lists
+  headers: [x-my-secret]
+  json_fields: [national_id]
+  query_params: [session]
+mcp:
+  max_items: 50
+  max_body_chars: 4000
+source_maps:
+  roots: ["C:/projects/myapp/frontend"]   # the folder you ran `devpeek start` in is added automatically
+backend:
+  otlp_port: 4318         # OpenTelemetry receiver; -1 turns it off
+  max_spans: 10000
+  max_logs: 20000
+```
+
+`DEVPEEK_HOME` moves the whole data folder; `DEVPEEK_BROWSER` overrides the browser path.
+
+## Limitations
+
+* Sees only the browser Devpeek launched or attached to, and only from the moment it attached.
+* Server-side work is visible only for backends you connect (`devpeek run`, the Go middleware or OpenTelemetry). Without trace IDs, `during` links are a best guess when several requests run at once.
+* Some bodies are unavailable: streaming responses, very large responses, bodies Chrome discarded. Devpeek says why (`body.state`) instead of pretending they're empty.
+* Chromium browsers only.
+* Generated specs, types and tests describe only the calls, fields and statuses that were captured. Fields that never appeared are missing.
+* `devpeek contract --go` reads source with `go/ast` and doesn't type-check, so routes built dynamically, handlers chosen at runtime or bodies decoded through `interface{}` can't be followed. Those endpoints are listed with the reason. Handlers that read the body in other languages need `--spec`.
+* The mock doesn't replay WebSockets or streaming responses.
+* User actions come from a script in the page, so clicks inside cross-origin iframes the browser doesn't let Devpeek reach, canvas apps and native dialogs are missing. "After clicked …" in a capsule is the latest action within 10 seconds, a strong hint rather than proof.
+* Devpeek has no browser extension. To record your everyday Chrome, turn on remote debugging and use [`--attach`](#record-your-own-browser---attach).
+
+## Try it with the demo app
+
+```bash
+go run ./examples/demo                         # frontend :4173, API :8089, with a bug
+devpeek start --open http://localhost:4173
+# click "Save profile" → 500. Then: devpeek errors, devpeek inspect <id>
+# click "Load team", then: devpeek doctor        (duplicate calls, N+1, slow endpoint)
+# the page keeps a WebSocket open:  devpeek ws
+# the fixed version: http://localhost:4173/?fixed=1   (try: devpeek snapshot save before … devpeek diff before)
+# the API uses the Go middleware: devpeek inspect <id> shows "served by", queries and logs
+# click "Export" → the API panics:  devpeek trace <id>, devpeek logs --level error
+# click "Invite teammate" → 400:  devpeek contract --go examples/demo   (team_id type, sendEmail vs send_email)
+# then: devpeek spec, devpeek types --lang zod, devpeek test --errors, devpeek mock
+# http://localhost:4173/?autosave=1 clicks through every bug by itself; then: devpeek capsule --open
+```
+
+Run the demo under `devpeek run -- go run ./examples/demo` to record its output as well.
+
+## Development
+
+The repository is a Go workspace (`go.work`) with three modules: the CLI (root), the Go middleware (`middleware/`, standard library only, so apps can import it without the CLI's dependencies) and the demo (`examples/demo`).
+
+```bash
+go test ./... ./middleware/...   # unit tests, including replay tests of recorded CDP event streams
+go vet ./... ./middleware/... ./examples/demo/...
+go run ./cmd/devpeek start --foreground --open http://localhost:4173
+```
+
+Capture bugs can be reproduced by adding a recorded CDP event stream to `testdata/cdp/*.jsonl`; see `internal/correlate/correlator_test.go`. See [CONTRIBUTING.md](CONTRIBUTING.md).
+
+## License
+
+[MIT](LICENSE)

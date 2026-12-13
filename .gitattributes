@@ -1,0 +1,6 @@
+# Keep LF everywhere (gofmt and CI expect it), also on Windows checkouts.
+* text=auto eol=lf
+*.exe binary
+*.jpg binary
+*.png binary
+*.gz binary

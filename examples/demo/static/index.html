@@ -1,0 +1,31 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Devpeek demo · Profile</title>
+<style>
+  body { font: 15px system-ui, sans-serif; max-width: 520px; margin: 48px auto; color: #1f2328; }
+  label { display: block; margin: 12px 0 4px; font-weight: 600; }
+  input { width: 100%; padding: 8px; font: inherit; box-sizing: border-box; }
+  button { margin-top: 16px; padding: 8px 16px; font: inherit; cursor: pointer; }
+  #status { margin-top: 16px; padding: 10px; border-radius: 6px; display: none; }
+  .ok { background: #dafbe1; display: block !important; }
+  .err { background: #ffebe9; display: block !important; }
+</style>
+</head>
+<body>
+  <h1>Edit profile</h1>
+  <p>A tiny demo app with a bug for trying Devpeek.</p>
+  <label for="name">Display name</label>
+  <input id="name" value="Sam">
+  <label for="dob">Date of birth</label>
+  <input id="dob" type="date" value="1995-12-10">
+  <button id="save">Save profile</button>
+  <button id="cors">Load partner data</button>
+  <button id="team">Load team</button>
+  <button id="invite">Invite teammate</button>
+  <button id="export">Export</button>
+  <div id="status"></div>
+  <script src="/app.js"></script>
+</body>
+</html>

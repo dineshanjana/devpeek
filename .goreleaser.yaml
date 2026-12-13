@@ -1,0 +1,27 @@
+# GoReleaser config. Package-manager publishing (Homebrew tap, Scoop bucket,
+# winget) is added once the package names are confirmed free.
+version: 2
+
+project_name: devpeek
+
+builds:
+  - main: ./cmd/devpeek
+    binary: devpeek
+    env: [CGO_ENABLED=0]
+    goos: [windows, darwin, linux]
+    goarch: [amd64, arm64]
+    ldflags:
+      - -s -w -X github.com/dineshanjana/devpeek/internal/version.Version={{.Version}}
+
+archives:
+  - formats: [tar.gz]
+    format_overrides:
+      - goos: windows
+        formats: [zip]
+    files: [README.md, SECURITY.md, LICENSE]
+
+checksum:
+  name_template: checksums.txt
+
+changelog:
+  sort: asc

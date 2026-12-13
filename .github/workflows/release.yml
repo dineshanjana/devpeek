@@ -1,0 +1,31 @@
+name: release
+
+# Push a tag like v1.0.0 to build binaries for Windows, macOS and Linux and
+# publish them as a GitHub release.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - run: go test ./... ./middleware/...
+      - uses: goreleaser/goreleaser-action@v6
+        with:
+          version: "~> v2"
+          args: release --clean
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          # The middleware module has its own tags (middleware/v1.0.0); use the
+          # tag that started this run.
+          GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
