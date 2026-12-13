@@ -7,3 +7,4 @@
 # Captured app data: never commit by accident
 devpeek-capsule-*.json
 *.har
+npm-out/

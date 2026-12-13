@@ -54,6 +54,7 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/agentsetup` | Claude Code hook (status line, settings merge) and the CLAUDE.md/AGENTS.md snippet |
 | `middleware/` | Go middleware (**separate module, standard library only**: apps import it without pulling in the CLI's dependencies) |
 | `examples/demo` | Demo app (separate module, uses the middleware) |
+| `npm/` | npm packages: the `@devpeek/cli` launcher and the script that builds the per-platform binary packages from a release |
 
 The three modules share a `go.work` workspace, so `go run ./examples/demo` works from the repository root. Keep the root `go.mod` free of `replace` directives: they would break `go install github.com/dineshanjana/devpeek/cmd/devpeek@latest`.
 

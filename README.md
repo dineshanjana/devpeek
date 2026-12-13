@@ -40,6 +40,12 @@ Works with Chromium browsers (Chrome, Edge, Brave) on Windows, macOS and Linux.
 
 Devpeek needs Chrome, Edge, Brave or Chromium.
 
+**With npm** (Node.js 16 or newer):
+
+```bash
+npm install -g @devpeek/cli
+```
+
 **Prebuilt binaries** for Windows, macOS and Linux (amd64 and arm64) are on the [Releases page](https://github.com/dineshanjana/devpeek/releases). Download the archive for your system and put `devpeek` (or `devpeek.exe`) on your `PATH`.
 
 **With Go** (1.26 or newer):
@@ -77,6 +83,8 @@ Register once; the agent starts `devpeek mcp` itself.
 
 ```bash
 claude mcp add --scope user devpeek -- devpeek mcp
+# or without installing anything first:
+claude mcp add --scope user devpeek -- npx -y @devpeek/cli mcp
 ```
 
 **Codex**: `~/.codex/config.toml`

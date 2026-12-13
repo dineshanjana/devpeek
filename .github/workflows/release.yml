@@ -8,6 +8,7 @@ on:
 
 permissions:
   contents: write
+  id-token: write # npm provenance
 
 jobs:
   release:
@@ -29,3 +30,21 @@ jobs:
           # The middleware module has its own tags (middleware/v1.0.0); use the
           # tag that started this run.
           GORELEASER_CURRENT_TAG: ${{ github.ref_name }}
+      # npm: @devpeek/cli plus one package per platform, built from the
+      # archives GoReleaser just made. Skipped until an NPM_TOKEN secret exists.
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          registry-url: https://registry.npmjs.org
+      - name: publish to npm
+        env:
+          NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          if [ -z "$NODE_AUTH_TOKEN" ]; then echo "NPM_TOKEN not set; skipping npm"; exit 0; fi
+          version="${GITHUB_REF_NAME#v}"
+          python3 npm/package.py --version "$version" --dist dist --out npm-out
+          for f in npm-out/devpeek-*-"$version".tgz; do
+            case "$f" in *devpeek-cli-*) continue;; esac
+            npm publish "$f" --access public --provenance
+          done
+          npm publish "npm-out/devpeek-cli-$version.tgz" --access public --provenance
