@@ -117,6 +117,7 @@ type Console struct {
 const (
 	ToTerminal = "terminal" // queued for the user's terminal agent
 	ToReport   = "report"   // saved as a bug-report capsule
+	ToPanel    = "panel"    // sent to the agent chatting in the panel
 	ToNone     = ""         // created from the CLI or API
 )
 

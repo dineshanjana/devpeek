@@ -16,6 +16,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/dineshanjana/devpeek/internal/agentrun"
 	"github.com/dineshanjana/devpeek/internal/backend"
 	"github.com/dineshanjana/devpeek/internal/config"
 	"github.com/dineshanjana/devpeek/internal/doctor"
@@ -59,8 +60,10 @@ type Server struct {
 	// panel saves bug reports.
 	Moments    *moment.Store
 	CapsuleDir string
-	Shutdown   func()
-	Log        *slog.Logger
+	// Agent runs the user's coding agent for the panel chat (nil = off).
+	Agent    *agentrun.Manager
+	Shutdown func()
+	Log      *slog.Logger
 }
 
 // Handler returns the HTTP handler with security middleware applied.
@@ -98,6 +101,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/moments/{id}", s.getMoment)
 	mux.HandleFunc("GET /v1/moments/{id}/screenshot", s.momentScreenshot)
 	mux.HandleFunc("POST /v1/moments/{id}/delivered", s.momentDelivered)
+	mux.HandleFunc("GET /v1/agent/agents", s.agentsList)
+	mux.HandleFunc("GET /v1/agent/chats", s.chatsList)
+	mux.HandleFunc("GET /v1/agent/approvals", s.approvalsList)
+	mux.HandleFunc("POST /v1/agent/approvals/request", s.approvalRequest)
+	mux.HandleFunc("POST /v1/agent/approvals/{id}", s.approvalAnswer)
 	return s.secure(mux)
 }
 

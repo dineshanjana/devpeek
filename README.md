@@ -165,6 +165,7 @@ All tools are read-only, bounded (item and body-size limits), and **always redac
 | `devpeek history [search\|show\|name\|rm]` | Past sessions saved on disk, when [history](#history) is on |
 | `devpeek agent setup claude [--scope] [--dry-run] [--remove]` | Add the [prompt hook](#agents-prompt-hook-and-instructions) to Claude Code |
 | `devpeek agent snippet [--write CLAUDE.md]` | Instructions for `CLAUDE.md` / `AGENTS.md` |
+| `devpeek agent approvals [allow\|allow-chat\|deny <id>]` | Answer the panel chat's open questions from the terminal |
 | `devpeek reset` | Clear captured requests, console entries, user actions, screenshots, moments and backend data |
 | `devpeek export --format json\|jsonl\|har [-o file]` | Export (redacted by default). HAR opens in Chrome DevTools, Charles, Fiddler… |
 | `devpeek mcp` | MCP server over stdio |
@@ -439,6 +440,7 @@ Devpeek saves a **moment**: your note, a screenshot, the element (React, Vue or 
 
 Where it goes:
 
+* **Chat here:** your agent answers in the panel (see [below](#chat-with-your-agent-in-the-panel)). This is the default when Claude Code or Codex is installed.
 * **My terminal agent:** the moment waits for your agent. With the [prompt hook](#agents-prompt-hook-and-instructions), your next prompt in Claude Code tells the agent about it; any MCP agent can call `get_moment`. The panel also gives you a prompt to copy.
 * **Bug report:** a [capsule](#share-a-bug-capsules) is written to `~/.devpeek/capsules`, and the panel shows a GitHub-ready Markdown summary.
 
@@ -461,6 +463,27 @@ devpeek moment screenshot [id] -o shot.jpg
 **The page can't reach the panel.** The panel runs in a separate, isolated script context that only Devpeek can talk to, inside a closed shadow root, so the app's own scripts can't read it, click it or send messages to your agent through it. Clicks and typing in the panel aren't recorded as user actions. The panel is only added to the browser Devpeek launched, never to your own browser with `--attach`; `agent.panel: false` turns it off, and Ctrl+Shift+. hides the button.
 
 Moments are kept in memory (the newest 50) and their screenshots in `~/.devpeek/moments`, which is emptied when Devpeek starts.
+
+### Chat with your agent in the panel
+
+With **Chat here**, Devpeek runs the Claude Code or Codex you already have installed, with your own login, and the answer streams into the panel. Devpeek holds no API keys and adds no AI of its own.
+
+* **The folder.** The agent works in your project folder, shown at the bottom of the panel. It's the folder you ran `devpeek start` in, unless you set one per site in the config (`agent.projects`) or click **change**.
+* **Context.** The first message carries the moment: your note, the element, the screenshot, failed requests, server and database time, console errors. The agent can call Devpeek's MCP tools for more, and reads your project's `CLAUDE.md` or `AGENTS.md` as usual.
+* **Keep going.** Enter sends, Shift+Enter adds a line. **Point** and **Screenshot** attach a new element or screenshot to the next message. Follow-ups continue the same agent session. The chat stays when the page reloads (for example after your dev server rebuilds) and is gone when Devpeek stops. **New chat** starts over.
+* **Stop** ends the agent's reply at once.
+* **Two agents installed?** Pick one in the panel; `agent.default` sets which one comes first.
+
+**Claude Code asks before it changes anything.** When it wants to edit a file, the panel shows the diff with **Allow**, **Allow edits for this chat** and **Deny**; commands and other tools get the same card. Reading files and Devpeek's own tools need no approval. Edits outside the project folder are always denied, and a question nobody answers is denied after 10 minutes. Your Claude Code permission rules still apply on top: a `deny` rule in your settings blocks the action even if you click Allow. If the page is reloaded while a question is open, the panel opens again by itself.
+
+You can also answer from the terminal:
+
+```bash
+devpeek agent approvals                  # open questions, with their diffs
+devpeek agent approvals allow <id>       # or allow-chat, deny
+```
+
+**Codex can't ask before each change** when Devpeek runs it, so the first message of a Codex chat asks once: **Allow edits** lets it change files in the project folder for the rest of the chat (its sandbox, with no network for its commands), **Read only** lets it look and explain without changing anything.
 
 ## Agents: prompt hook and instructions
 
@@ -565,6 +588,7 @@ Chrome (managed) ──CDP over WebSocket, 127.0.0.1──► devpeek daemon ─
 * **The API is locked down:** loopback only, random token in a user-only file (`~/.devpeek/daemon.json`), Host-header check (DNS rebinding) and rejection of browser-originated requests (CSRF).
 * **Capsules, history and screenshots.** Capsules and history files contain redacted data and are saved with user-only permissions. Screenshots can't be redacted; check them before sharing a capsule, or use `--no-screenshots`. The MCP tools never return an unredacted capsule (`--reveal`) or screenshot images.
 * **The Devpeek panel** runs in an isolated script context the page can't reach, and its screenshots hide the panel and cover password, card-number and one-time-code fields. A moment's screenshot goes to your agent only when you include it.
+* **The panel chat** runs your installed Claude Code or Codex as you, on this computer, in your project folder. What you send, including the screenshot, goes to that agent's AI provider, as it would from your terminal. Claude Code's edits, commands and other tools wait for your approval in the panel; Codex gets the sandbox you choose. The chat's settings files live in `~/.devpeek/agent` with user-only permissions and are deleted when Devpeek starts.
 * **The prompt hook** only asks the local daemon for a summary. It discards the prompt text Claude Code passes to it and never stores or sends it.
 * **Be aware:** anything an agent reads through MCP becomes part of that agent's conversation and is sent to its model provider, unless you use a local model. Review redaction settings before debugging apps with real personal data.
 * **Untrusted content:** captured bodies come from websites and APIs. Results are marked `untrusted_content` so agents treat them as data, not instructions.
@@ -601,6 +625,11 @@ source_maps:
 agent:
   panel: true             # the Devpeek button in the managed browser
   screenshots: ask        # ask | always | never: screenshots in moments
+  chat: true              # "Chat here" in the panel (needs Claude Code or Codex installed)
+  default: claude         # claude | codex: which agent the panel starts with
+  projects:               # project folder per site; default: the folder you ran `devpeek start` in
+    "localhost:5173": C:/projects/myapp
+  max_budget_usd: 0       # Claude Code: stop a chat that costs more than this (0 = no limit)
 backend:
   otlp_port: 4318         # OpenTelemetry receiver; -1 turns it off
   max_spans: 10000
@@ -620,6 +649,7 @@ backend:
 * The mock doesn't replay WebSockets or streaming responses.
 * User actions come from a script in the page, so clicks inside cross-origin iframes the browser doesn't let Devpeek reach, canvas apps and native dialogs are missing. "After clicked …" in a capsule is the latest action within 10 seconds, a strong hint rather than proof.
 * The Devpeek panel finds components through development builds of React, Vue and Svelte; production builds have no source locations. On React 19 the location comes from a stack trace and is marked `likely`. Pages with a strict content security policy haven't been tested with the panel.
+* In the panel chat, Codex can't ask before each change; you choose **Allow edits** or **Read only** once per chat instead.
 * Devpeek has no browser extension. To record your everyday Chrome, turn on remote debugging and use [`--attach`](#record-your-own-browser---attach).
 
 ## Try it with the demo app

@@ -36,6 +36,10 @@ type PanelHandler interface {
 	PanelSend(ctx context.Context, tabID string, in PanelSend) (any, error)
 	// ResolveElement fills in source locations (source maps, project paths).
 	ResolveElement(ctx context.Context, el *moment.Element)
+	// PanelAgent handles the chat with the user's coding agent: op is
+	// state, send, stop, new, answer, setAgent or setProject. el is the
+	// element the user pointed at, if any.
+	PanelAgent(ctx context.Context, tabID, op string, args json.RawMessage, el *moment.Element) (any, error)
 }
 
 // PanelSend is what the user sent from the panel.
@@ -209,6 +213,21 @@ func (m *Manager) panelOp(ctx context.Context, sessionID, tab string, msg panelC
 		}
 		return res, err
 	}
+	if op, ok := strings.CutPrefix(msg.Op, "agent."); ok {
+		m.panel.mu.Lock()
+		el := m.panel.picked[tab]
+		m.panel.mu.Unlock()
+		res, err := h.PanelAgent(ctx, tab, op, msg.Args, el)
+		if err == nil && op == "send" && el != nil {
+			// The element went with the message; the next one starts fresh.
+			m.panel.mu.Lock()
+			if m.panel.picked[tab] == el {
+				delete(m.panel.picked, tab)
+			}
+			m.panel.mu.Unlock()
+		}
+		return res, err
+	}
 	return nil, fmt.Errorf("unknown panel operation %q", msg.Op)
 }
 
@@ -225,6 +244,9 @@ func (m *Manager) pushTo(ctx context.Context, sessionID string, contextID int, m
 		m.log.Debug("panel push", "err", err)
 	}
 }
+
+// PanelPush sends an event to a tab's panel (the agent's chat events).
+func (m *Manager) PanelPush(ctx context.Context, tabID string, msg any) { m.pushTab(ctx, tabID, msg) }
 
 // pushTab sends an event to a tab's panel, if it has one.
 func (m *Manager) pushTab(ctx context.Context, tabID string, msg any) {

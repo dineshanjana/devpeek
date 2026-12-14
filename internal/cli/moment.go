@@ -102,6 +102,8 @@ func momentListCmd() *cobra.Command {
 				switch {
 				case m.Destination == moment.ToReport:
 					state = dim("bug report")
+				case m.Destination == moment.ToPanel:
+					state = dim("sent to the panel chat")
 				case m.Delivered != nil:
 					state = green("delivered")
 				case m.Destination == moment.ToTerminal:

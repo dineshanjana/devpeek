@@ -50,6 +50,7 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/mock` | Mock API server from captured responses |
 | `internal/contract` | Contract checks: Go route/handler/struct discovery with `go/ast`, and OpenAPI loading |
 | `internal/moment` | Browser moments from the Devpeek panel: in-memory store, screenshot files and the agent Markdown |
+| `internal/agentrun` | The panel chat: finds Claude Code and Codex, runs them, turns their output into chat events and decides which tool calls need the user's approval |
 | `internal/capsule` | Bug capsule format, Markdown issue body and the self-contained HTML viewer |
 | `internal/history` | On-disk sessions (gzip JSON Lines): recorder, list, search, retention |
 | `internal/agentsetup` | Claude Code hook (status line, settings merge) and the CLAUDE.md/AGENTS.md snippet |

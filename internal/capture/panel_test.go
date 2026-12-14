@@ -26,6 +26,10 @@ func (h *countingHandler) PanelSend(context.Context, string, PanelSend) (any, er
 	return nil, nil
 }
 func (h *countingHandler) ResolveElement(context.Context, *moment.Element) {}
+func (h *countingHandler) PanelAgent(context.Context, string, string, json.RawMessage, *moment.Element) (any, error) {
+	h.calls.Add(1)
+	return nil, nil
+}
 
 func panelManager(h PanelHandler, opts Options) *Manager {
 	opts.Panel = h

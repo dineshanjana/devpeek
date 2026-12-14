@@ -17,6 +17,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/dineshanjana/devpeek/internal/agentrun"
 	"github.com/dineshanjana/devpeek/internal/api"
 	"github.com/dineshanjana/devpeek/internal/backend"
 	"github.com/dineshanjana/devpeek/internal/browser"
@@ -111,6 +112,19 @@ func Run(ctx context.Context, cfg config.Config, opts Options, log *slog.Logger)
 	srv.CapsuleDir = filepath.Join(config.Dir(), "capsules")
 	if cfg.Agent.PanelEnabled() {
 		ctl.panel = srv
+		if cfg.Agent.ChatEnabled() && opts.Attach == "" {
+			exe, _ := os.Executable()
+			startDir := ""
+			if len(opts.Roots) > 0 {
+				startDir = opts.Roots[0]
+			}
+			srv.Agent = agentrun.New(agentrun.Options{
+				Dir: filepath.Join(config.Dir(), "agent"), Exe: exe, Push: ctl.PanelPush,
+				Default: cfg.Agent.Default, Projects: cfg.Agent.Projects, StartDir: startDir,
+				BudgetUSD: cfg.Agent.MaxBudgetUSD, Log: log,
+			})
+			defer srv.Agent.Close()
+		}
 	}
 	if cfg.History.Enabled {
 		dir := config.HistoryDir()
@@ -438,6 +452,15 @@ func (c *controller) ElementBySelector(ctx context.Context, tab, css string) (*m
 		return nil, errors.New("browser not connected")
 	}
 	return mgr.ElementBySelector(ctx, tab, css)
+}
+
+// PanelPush sends a chat event to a tab's panel.
+func (c *controller) PanelPush(tab string, msg any) {
+	if mgr := c.manager(); mgr != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		mgr.PanelPush(ctx, tab, msg)
+	}
 }
 
 func (c *controller) ActiveTab() string {

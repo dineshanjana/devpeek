@@ -36,7 +36,21 @@ type AgentConfig struct {
 	// Screenshots: ask (default: off until you include one, then on),
 	// always, or never.
 	Screenshots string `yaml:"screenshots" json:"screenshots"`
+	// Chat lets the panel run the user's own Claude Code or Codex (default
+	// true). Off: the panel only sends moments to the terminal or a report.
+	Chat *bool `yaml:"chat" json:"chat"`
+	// Default agent for chats: auto (the installed one; Claude Code if
+	// both), claude or codex.
+	Default string `yaml:"default" json:"default"`
+	// Projects maps an app's host ("localhost:5173") to the folder its
+	// agent works in. The folder chosen in the panel wins.
+	Projects map[string]string `yaml:"projects" json:"projects"`
+	// MaxBudgetUSD caps Claude Code's spending per chat (0 = no cap).
+	MaxBudgetUSD float64 `yaml:"max_budget_usd" json:"max_budget_usd"`
 }
+
+// ChatEnabled reports whether the panel may run an agent.
+func (a AgentConfig) ChatEnabled() bool { return a.Chat == nil || *a.Chat }
 
 // PanelEnabled reports whether pages get the Agent Mode panel.
 func (a AgentConfig) PanelEnabled() bool { return a.Panel == nil || *a.Panel }
@@ -283,6 +297,18 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Agent.Panel != nil {
 		dst.Agent.Panel = src.Agent.Panel
+	}
+	if src.Agent.Chat != nil {
+		dst.Agent.Chat = src.Agent.Chat
+	}
+	if src.Agent.Default != "" {
+		dst.Agent.Default = src.Agent.Default
+	}
+	if len(src.Agent.Projects) > 0 {
+		dst.Agent.Projects = src.Agent.Projects
+	}
+	if src.Agent.MaxBudgetUSD > 0 {
+		dst.Agent.MaxBudgetUSD = src.Agent.MaxBudgetUSD
 	}
 	if src.Agent.Screenshots != "" {
 		dst.Agent.Screenshots = src.Agent.Screenshots

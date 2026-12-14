@@ -35,6 +35,9 @@ func hookCmd() *cobra.Command {
 				SessionID string `json:"session_id"`
 			}
 			_ = json.NewDecoder(io.LimitReader(os.Stdin, 1<<20)).Decode(&in)
+			if os.Getenv("DEVPEEK_CONVERSATION") != "" {
+				return nil // a chat started from the panel: the user is already looking at the page
+			}
 			c, err := mustClient()
 			if err != nil {
 				return nil // not running: say nothing
@@ -59,7 +62,7 @@ func agentCmd() *cobra.Command {
 		Use:   "agent",
 		Short: "Connect Devpeek to coding agents (Claude Code hook, CLAUDE.md / AGENTS.md)",
 	}
-	cmd.AddCommand(agentSetupCmd(), agentSnippetCmd())
+	cmd.AddCommand(agentSetupCmd(), agentSnippetCmd(), agentApproveCmd(), agentApprovalsCmd())
 	return cmd
 }
 
