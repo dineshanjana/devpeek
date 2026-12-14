@@ -36,7 +36,11 @@ func (s *Server) PanelAgent(ctx context.Context, tab, op string, args json.RawMe
 		}
 		_ = decode(&in)
 		if in.Light {
-			return map[string]any{"chat": s.Agent.Chat(tab)}, nil
+			out := map[string]any{"chat": s.Agent.Chat(tab)}
+			if c := s.recentControl(tab); c != nil {
+				out["control"] = c
+			}
+			return out, nil
 		}
 		return s.Agent.State(ctx, tab, host), nil
 	case "setAgent":
@@ -78,6 +82,18 @@ func (s *Server) PanelAgent(ctx context.Context, tab, op string, args json.RawMe
 			return nil, err
 		}
 		return true, s.Agent.Answer(in.ID, in.Decision)
+	case "shot":
+		var in struct {
+			ID string `json:"id"`
+		}
+		if err := decode(&in); err != nil {
+			return nil, err
+		}
+		src, err := s.ShotDataURL(in.ID)
+		if err != nil {
+			return nil, err
+		}
+		return map[string]string{"src": src}, nil
 	case "send":
 		var in struct {
 			Text       string   `json:"text"`
@@ -104,6 +120,9 @@ func (s *Server) agentSend(ctx context.Context, tab, host, text string, withCont
 		return nil, errors.New("the message is too long (4,000 characters at most)")
 	}
 	msg := agentrun.Message{Tab: tab, Host: host, Text: text, Display: text}
+	if t, ok := s.St.Tab(tab); ok {
+		msg.Origin = originOf(t.URL)
+	}
 	shot := screenshot && s.Cfg.Agent.ScreenshotMode() != "never"
 	if (withContext || el != nil || shot) && s.momentsEnabled() {
 		m, img, err := s.buildMoment(ctx, momentInput{

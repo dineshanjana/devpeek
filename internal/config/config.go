@@ -47,6 +47,45 @@ type AgentConfig struct {
 	Projects map[string]string `yaml:"projects" json:"projects"`
 	// MaxBudgetUSD caps Claude Code's spending per chat (0 = no cap).
 	MaxBudgetUSD float64 `yaml:"max_budget_usd" json:"max_budget_usd"`
+	// Browser: may agents use the page (click, type, navigate)?
+	Browser BrowserControl `yaml:"browser" json:"browser"`
+	// VerifyRounds is how many fix attempts the panel's agent makes before
+	// it stops and asks the user (default 3).
+	VerifyRounds int `yaml:"verify_rounds" json:"verify_rounds"`
+}
+
+// BrowserControl configures the agent's browser tools.
+type BrowserControl struct {
+	// Control: off, ask (default: the panel asks before the first action,
+	// with "allow for this chat"), or allow.
+	Control string `yaml:"control" json:"control"`
+	// Origins the agent may open besides the app's own ("http://localhost:8080").
+	Origins []string `yaml:"origins" json:"origins"`
+	// TerminalAgents also gives the browser tools to agents in the user's
+	// terminal (default false). Their clicks and typing need control: allow.
+	TerminalAgents bool `yaml:"terminal_agents" json:"terminal_agents"`
+}
+
+// Mode is "off", "ask" or "allow".
+func (b BrowserControl) Mode() string {
+	switch strings.ToLower(strings.TrimSpace(b.Control)) {
+	case "off", "no", "false", "never":
+		return "off"
+	case "allow", "on", "yes", "true", "always":
+		return "allow"
+	}
+	return "ask"
+}
+
+// Rounds is VerifyRounds with its default.
+func (a AgentConfig) Rounds() int {
+	if a.VerifyRounds <= 0 {
+		return 3
+	}
+	if a.VerifyRounds > 10 {
+		return 10
+	}
+	return a.VerifyRounds
 }
 
 // ChatEnabled reports whether the panel may run an agent.
@@ -309,6 +348,18 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Agent.MaxBudgetUSD > 0 {
 		dst.Agent.MaxBudgetUSD = src.Agent.MaxBudgetUSD
+	}
+	if src.Agent.Browser.Control != "" {
+		dst.Agent.Browser.Control = src.Agent.Browser.Control
+	}
+	if len(src.Agent.Browser.Origins) > 0 {
+		dst.Agent.Browser.Origins = src.Agent.Browser.Origins
+	}
+	if src.Agent.Browser.TerminalAgents {
+		dst.Agent.Browser.TerminalAgents = true
+	}
+	if src.Agent.VerifyRounds > 0 {
+		dst.Agent.VerifyRounds = src.Agent.VerifyRounds
 	}
 	if src.Agent.Screenshots != "" {
 		dst.Agent.Screenshots = src.Agent.Screenshots

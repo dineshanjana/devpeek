@@ -27,7 +27,7 @@ Response body
 
 * **Passive recording.** Use your app normally and every request is kept: across tabs, reloads and navigations.
 * **Request → source line.** Each request shows the line of *your* code that sent it, resolved through your dev server's source maps.
-* **Built for agents.** A read-only MCP server lets Claude Code, Codex and other MCP clients query traffic, and `expect_request` lets an agent **verify its own fix** against real traffic.
+* **Built for agents.** An MCP server lets Claude Code, Codex and other MCP clients query traffic, and `expect_request` lets an agent **verify its own fix** against real traffic.
 * **Point, don't describe.** Click the Devpeek button in the browser, point at what's wrong and write a note. Your agent gets the screenshot, the component and source line, and the requests and errors behind it.
 * **Full stack.** Connect your backend and each request shows the handler, queries and log lines it caused.
 * **Traffic → code.** Turn what you clicked through into an OpenAPI spec, TypeScript/Zod/Go types, tests, fixtures and a mock API, and catch frontend/backend contract bugs before they ship.
@@ -122,8 +122,12 @@ Then ask your agent: *"Saving my profile fails. Check Devpeek and fix it."*
 | `get_user_actions` | What the user did in the page: clicks, form changes (never the typed values), submits, navigations |
 | `list_sessions` | Saved [history](#history) sessions |
 | `search_history` | Search past sessions by text, method or status; one request in full with `session` + `request_id` |
+| `browser_snapshot`, `browser_screenshot` | The page as a list of elements with refs (`[e12]`), or a screenshot. In [panel chats](#the-agent-checks-its-fix-in-your-browser) |
+| `browser_click`, `browser_type`, `browser_select`, `browser_press`, `browser_navigate` | Act in the page like a user, after you allow it. In panel chats |
+| `browser_replay_actions`, `wait_for_reload` | Repeat the user's last steps and list requests that failed; wait for the dev server to reload the page. In panel chats |
+| `restart_backend`, `show_result` | Restart a `devpeek run` backend (asks first); show the result card with checks and before/after screenshots. In panel chats |
 
-All tools are read-only, bounded (item and body-size limits), and **always redacted**. `get_moment` is the one tool that returns an image: the screenshot of a moment the user chose to send.
+All tools are bounded (item and body-size limits) and **always redacted**. All are read-only except the `browser_*`, `wait_for_reload`, `restart_backend` and `show_result` tools, which exist only in panel chats (or when you [turn them on](#the-agent-checks-its-fix-in-your-browser) for terminal agents) and act only after you allow it. `get_moment` returns the screenshot of a moment the user chose to send; in panel chats, `browser_screenshot` returns the page the agent is using.
 
 ## Commands
 
@@ -430,9 +434,9 @@ A capsule holds the steps you took (clicks, form changes, submits, navigations),
 
 ## Ask your agent from the browser
 
-The Chrome window Devpeek opens has a small **Devpeek button on the left edge**. When something looks wrong, you show your agent instead of describing it:
+The Chrome window Devpeek opens has a small **Ask Devpeek** button at the bottom of the page. When something looks wrong, you show your agent instead of describing it:
 
-1. Click the button. A panel opens on the right; a red badge on the button counts failed requests and page errors.
+1. Click the button. A panel opens on the right; a red badge on the button counts failed requests and page errors (hover it to see them).
 2. Click **Point at an element**, then click the thing that's wrong (a total, a button, an empty list). Chrome highlights it and Devpeek finds the component and source line that rendered it.
 3. Write what's wrong and click **Send** (or Ctrl+Enter).
 
@@ -484,6 +488,29 @@ devpeek agent approvals allow <id>       # or allow-chat, deny
 ```
 
 **Codex can't ask before each change** when Devpeek runs it, so the first message of a Codex chat asks once: **Allow edits** lets it change files in the project folder for the rest of the chat (its sandbox, with no network for its commands), **Read only** lets it look and explain without changing anything.
+
+### The agent checks its fix in your browser
+
+In a panel chat, the agent can use the page itself: repeat what you did, fix the code, wait for the page to reload, do it again and show you whether it works now.
+
+```text
+you:    Saving my profile fails. Fix it and check it works.
+agent:  repeats your last steps          → PATCH /api/profile → 500
+        edits static/app.js              (you approve the diff)
+        restarts the backend             (you approve; needs devpeek run)
+        reloads, repeats the steps       → PATCH /api/profile → 200, "Profile saved."
+        ✓ Verified · Changed: static/app.js · Before | After
+```
+
+* **What it can do:** read the page as a list of elements (`browser_snapshot`), take a screenshot, click, type, pick options, press keys, open or reload pages of your app, **repeat your last steps** (`browser_replay_actions`), wait until your dev server reloads the page after an edit (`wait_for_reload`), restart a backend you run with [`devpeek run`](#1-any-language-devpeek-run) (`restart_backend`), and finish with a **result card** (`show_result`): what it checked, ✓ or ✗ for each, the files it changed and screenshots from before and after. Clicks and key presses are real browser input, so your app reacts as it does for you.
+* **It asks first.** The first time a chat wants to use the page, the panel shows what it wants to do (for a replay, the exact steps) with **Allow**, **Allow browser use for this chat** and **Deny**. A restart is asked like a command. `agent.browser.control: allow` skips the question; `off` turns browser use off.
+* **You can see it and stop it.** While the agent acts, an amber bar across the top says "Claude Code is using this tab" with a **Stop** button, and a ring marks where it clicks. If you click or type in the tab yourself, the agent's next action waits for you.
+* **It stays on your app.** The agent can only act on the site the chat started on (plus any you list in `agent.browser.origins`). It can't open other sites or `file:` URLs, and if a link takes the tab elsewhere, its actions are refused until it goes back.
+* **Your steps, not its own.** `devpeek actions` marks the agent's clicks `[agent]`, and a replay repeats only yours. Typed text is never recorded, so a replay skips field edits: the fields keep what they hold now.
+* **A limited number of tries.** The agent is told to check its fix and try again at most `agent.verify_rounds` times (default 3) before reporting what it found.
+* **Restarts need `devpeek run`.** Devpeek stops the backend's whole process tree and runs the same command again, in the same terminal. A backend you started another way can't be restarted from the panel; the agent asks you instead.
+
+Agents in your terminal don't get these tools by default: there is no panel there to ask you. `agent.browser.terminal_agents: true` together with `control: allow` gives them the same tools.
 
 ## Agents: prompt hook and instructions
 
@@ -586,9 +613,10 @@ Chrome (managed) ──CDP over WebSocket, 127.0.0.1──► devpeek daemon ─
 * **Backend data is redacted too:** log lines (`password=…`, `token: …`, JWTs, API keys), span attributes, error bodies and SQL text go through the same redaction.
 * **The OpenTelemetry receiver** listens on `127.0.0.1` only, checks the Host header and refuses browser requests. It needs no token, so any local process can send it data, just like any local process can write to your terminal. It only accepts data; it never returns captured traffic.
 * **The API is locked down:** loopback only, random token in a user-only file (`~/.devpeek/daemon.json`), Host-header check (DNS rebinding) and rejection of browser-originated requests (CSRF).
-* **Capsules, history and screenshots.** Capsules and history files contain redacted data and are saved with user-only permissions. Screenshots can't be redacted; check them before sharing a capsule, or use `--no-screenshots`. The MCP tools never return an unredacted capsule (`--reveal`) or screenshot images.
+* **Capsules, history and screenshots.** Capsules and history files contain redacted data and are saved with user-only permissions. Screenshots can't be redacted; check them before sharing a capsule, or use `--no-screenshots`. The MCP tools never return an unredacted capsule (`--reveal`) or a capsule's screenshots.
 * **The Devpeek panel** runs in an isolated script context the page can't reach, and its screenshots hide the panel and cover password, card-number and one-time-code fields. A moment's screenshot goes to your agent only when you include it.
 * **The panel chat** runs your installed Claude Code or Codex as you, on this computer, in your project folder. What you send, including the screenshot, goes to that agent's AI provider, as it would from your terminal. Claude Code's edits, commands and other tools wait for your approval in the panel; Codex gets the sandbox you choose. The chat's settings files live in `~/.devpeek/agent` with user-only permissions and are deleted when Devpeek starts.
+* **The agent using the page** acts only in the tab of its chat, only on your app's site, and only after you allow it (unless you set `agent.browser.control: allow`). Its view of the page never includes password values or the Devpeek panel, and it goes through the same redaction as everything else. While Devpeek hides the panel for a screenshot, clicks meant for the panel are caught instead of reaching your page.
 * **The prompt hook** only asks the local daemon for a summary. It discards the prompt text Claude Code passes to it and never stores or sends it.
 * **Be aware:** anything an agent reads through MCP becomes part of that agent's conversation and is sent to its model provider, unless you use a local model. Review redaction settings before debugging apps with real personal data.
 * **Untrusted content:** captured bodies come from websites and APIs. Results are marked `untrusted_content` so agents treat them as data, not instructions.
@@ -630,6 +658,11 @@ agent:
   projects:               # project folder per site; default: the folder you ran `devpeek start` in
     "localhost:5173": C:/projects/myapp
   max_budget_usd: 0       # Claude Code: stop a chat that costs more than this (0 = no limit)
+  browser:
+    control: ask          # ask | allow | off: the panel chat's agent using the page
+    origins: []           # more sites it may open, e.g. ["http://localhost:8080"]
+    terminal_agents: false  # give agents in your terminal the browser tools too (needs control: allow)
+  verify_rounds: 3        # fix-and-check rounds before the agent reports (1-10)
 backend:
   otlp_port: 4318         # OpenTelemetry receiver; -1 turns it off
   max_spans: 10000
@@ -649,7 +682,8 @@ backend:
 * The mock doesn't replay WebSockets or streaming responses.
 * User actions come from a script in the page, so clicks inside cross-origin iframes the browser doesn't let Devpeek reach, canvas apps and native dialogs are missing. "After clicked …" in a capsule is the latest action within 10 seconds, a strong hint rather than proof.
 * The Devpeek panel finds components through development builds of React, Vue and Svelte; production builds have no source locations. On React 19 the location comes from a stack trace and is marked `likely`. Pages with a strict content security policy haven't been tested with the panel.
-* In the panel chat, Codex can't ask before each change; you choose **Allow edits** or **Read only** once per chat instead.
+* In the panel chat, Codex can't ask before each change; you choose **Allow edits** or **Read only** once per chat instead. Its browser actions and restarts are still asked in the panel.
+* The agent can't answer native dialogs (`alert`, `confirm`, file pickers) or reach into cross-origin iframes. On pages whose content security policy blocks `data:` images, the result card's screenshots don't show.
 * Devpeek has no browser extension. To record your everyday Chrome, turn on remote debugging and use [`--attach`](#record-your-own-browser---attach).
 
 ## Try it with the demo app

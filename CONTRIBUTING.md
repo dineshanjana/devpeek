@@ -25,7 +25,7 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/model` | The normalized records: requests, console entries, user actions, screenshots |
 | `internal/browser` | Find and launch Chrome/Edge/Brave with a debugging port and profile |
 | `internal/cdp` | Minimal CDP client (WebSocket, flat sessions) and the protocol types we use |
-| `internal/capture` | Auto-attach to targets, enable domains, console collector, body fetcher, user-action page script, failure screenshots, and the Devpeek panel (isolated world, bridge, point mode, component lookup) |
+| `internal/capture` | Auto-attach to targets, enable domains, console collector, body fetcher, user-action page script, failure screenshots, the Devpeek panel (isolated world, bridge, point mode, component lookup) and the agent's browser control (page snapshot with refs, real mouse and key input, replaying the user's steps) |
 | `internal/correlate` | CDP Network events → one `model.Request` per request (pure logic) |
 | `internal/store` | Bounded ring buffer, filters, live subscribers |
 | `internal/redact` | Secret redaction applied to every output |
@@ -36,7 +36,7 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/client` | API client + `daemon.json` |
 | `internal/daemon` | Daemon lifecycle and browser (re)connection |
 | `internal/cli` | Cobra commands and terminal output |
-| `internal/mcp` | Read-only MCP server over stdio |
+| `internal/mcp` | MCP server over stdio: read-only tools, plus the browser tools in panel chats |
 | `internal/doctor` | `devpeek doctor`: rules for reliability, performance and security problems |
 | `internal/replay` | `curl` and `replay`: rebuild a captured request |
 | `internal/snapshot`, `internal/snapdiff`, `internal/textdiff` | Saved snapshots and the before/after `diff` |
@@ -50,7 +50,8 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/mock` | Mock API server from captured responses |
 | `internal/contract` | Contract checks: Go route/handler/struct discovery with `go/ast`, and OpenAPI loading |
 | `internal/moment` | Browser moments from the Devpeek panel: in-memory store, screenshot files and the agent Markdown |
-| `internal/agentrun` | The panel chat: finds Claude Code and Codex, runs them, turns their output into chat events and decides which tool calls need the user's approval |
+| `internal/agentrun` | The panel chat: finds Claude Code and Codex, runs them, turns their output into chat events and decides which tool calls need the user's approval (file edits, commands, using the page, restarts) |
+| `internal/proc` | Stops a process and all its children (`devpeek run` restarts) |
 | `internal/capsule` | Bug capsule format, Markdown issue body and the self-contained HTML viewer |
 | `internal/history` | On-disk sessions (gzip JSON Lines): recorder, list, search, retention |
 | `internal/agentsetup` | Claude Code hook (status line, settings merge) and the CLAUDE.md/AGENTS.md snippet |

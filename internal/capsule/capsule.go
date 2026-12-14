@@ -223,8 +223,13 @@ func (c *Capsule) lastActionBefore(tab string, t time.Time) *model.Action {
 	return nil
 }
 
-// ActionText is a one-line description of an action.
+// ActionText is a one-line description of an action. Actions an agent
+// caused through Devpeek's browser tools say so.
 func ActionText(a model.Action) string {
+	if a.By == "agent" {
+		a.By = ""
+		return "[agent] " + ActionText(a)
+	}
 	switch a.Type {
 	case "click":
 		return "clicked " + orElse(a.Target, a.Selector)

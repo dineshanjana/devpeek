@@ -14,6 +14,7 @@ import (
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/dineshanjana/devpeek/internal/agentrun"
@@ -63,13 +64,22 @@ type Server struct {
 	// Agent runs the user's coding agent for the panel chat (nil = off).
 	Agent    *agentrun.Manager
 	Shutdown func()
-	Log      *slog.Logger
+
+	shotMu    sync.Mutex
+	shotStore *shotStore
+	runCtl    *runControl
+	ctlMu     sync.Mutex
+	ctlLast   map[string]ctlNote // the latest agent-control banner per tab
+	Log       *slog.Logger
 }
 
 // Handler returns the HTTP handler with security middleware applied.
 func (s *Server) Handler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/status", s.status)
+	mux.HandleFunc("POST /v1/browser/{op}", s.browserOp)
+	mux.HandleFunc("GET /v1/backend/control", s.runControlPoll)
+	mux.HandleFunc("POST /v1/backend/control/ack", s.runControlAck)
 	mux.HandleFunc("GET /v1/tabs", s.tabs)
 	mux.HandleFunc("POST /v1/tabs/open", s.openTab)
 	mux.HandleFunc("GET /v1/requests", s.requests)

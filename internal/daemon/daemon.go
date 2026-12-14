@@ -121,7 +121,7 @@ func Run(ctx context.Context, cfg config.Config, opts Options, log *slog.Logger)
 			srv.Agent = agentrun.New(agentrun.Options{
 				Dir: filepath.Join(config.Dir(), "agent"), Exe: exe, Push: ctl.PanelPush,
 				Default: cfg.Agent.Default, Projects: cfg.Agent.Projects, StartDir: startDir,
-				BudgetUSD: cfg.Agent.MaxBudgetUSD, Log: log,
+				BudgetUSD: cfg.Agent.MaxBudgetUSD, Browser: cfg.Agent.Browser.Mode(), Rounds: cfg.Agent.Rounds(), Log: log,
 			})
 			defer srv.Agent.Close()
 		}
@@ -461,6 +461,14 @@ func (c *controller) PanelPush(tab string, msg any) {
 		defer cancel()
 		mgr.PanelPush(ctx, tab, msg)
 	}
+}
+
+// BrowserOps gives the agent's browser tools the capture manager.
+func (c *controller) BrowserOps() api.BrowserOps {
+	if mgr := c.manager(); mgr != nil {
+		return mgr
+	}
+	return nil
 }
 
 func (c *controller) ActiveTab() string {

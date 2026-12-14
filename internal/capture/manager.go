@@ -30,6 +30,16 @@ type session struct {
 	leaving  bool          // detached by Devpeek because the tab left scope
 	panelCtx int           // execution context of the Agent Mode panel's world (top frame)
 	picking  bool          // the user is pointing at an element
+
+	// Browser control (Agent Mode).
+	lastLoad    time.Time      // last load event of the top frame
+	agentUntil  time.Time      // the agent's inputs are expected until then
+	agentAt     time.Time      // the agent's last input
+	agentExpect map[string]int // page reports still owed for the agent's inputs, by action type
+	lastAgent   bool           // the latest click or key press was the agent's
+	userAt      time.Time      // the user's last click or key press
+	userWhat    string
+	agentNav    bool // the agent asked for the next page load
 }
 
 // Options configures a Manager.
@@ -268,6 +278,12 @@ func (m *Manager) handle(ctx context.Context, ev cdp.Event) {
 				m.navigated(s.tabID, p.Frame.URL)
 			}
 		}
+	case ev.Method == "Page.loadEventFired":
+		m.mu.Lock()
+		if s := m.sessions[ev.SessionID]; s != nil && s.typ == "page" && s.parent == "" {
+			s.lastLoad = time.Now()
+		}
+		m.mu.Unlock()
 	case ev.Method == "Runtime.consoleAPICalled":
 		var p cdp.ConsoleAPICalled
 		if json.Unmarshal(ev.Params, &p) == nil && m.recording(ev.SessionID) {

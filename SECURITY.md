@@ -22,6 +22,6 @@ We aim to acknowledge reports within 3 working days.
 * Local API bound to `127.0.0.1`, protected by a random token stored in a user-only file, with Host-header and browser-origin checks.
 * Chrome's debugging port bound to loopback on a random port, using a dedicated profile.
 * Redaction applied to every response leaving the daemon; MCP output is always redacted.
-* Read-only MCP tools.
+* MCP tools are read-only, except the browser tools of panel chats: they act only in the chat's tab, only on the app's own site, and only after the user allows it.
 * In-memory storage by default. Exports, snapshots, capsules and the opt-in history are redacted before they're written, and saved with user-only permissions.
-* Screenshots can't be redacted, so MCP never returns them.
+* Screenshots can't be redacted, so MCP returns one only when the user sends a moment with a screenshot or allows a panel chat's agent to use the page. Devpeek's screenshots hide its panel and cover password, card-number and one-time-code fields.

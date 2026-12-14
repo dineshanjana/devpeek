@@ -183,6 +183,7 @@ func (m *Manager) bindingCalled(sessionID string, raw json.RawMessage) {
 	}
 	a.TabID = m.tabOf(sessionID)
 	a.Time = actionTime(p.Payload, time.Now())
+	m.noteInput(sessionID, &a)
 	if a.TabID == "" || !m.limiter.allow(a.TabID, a.Time) {
 		return
 	}
@@ -219,7 +220,11 @@ func (m *Manager) navigated(tabID, rawURL string) {
 			d += "?" + u.RawQuery
 		}
 	}
-	m.st.AddAction(model.Action{TabID: tabID, Time: time.Now(), Type: "navigate", URL: clip(rawURL, 500), Detail: "load " + clip(d, 150)})
+	a := model.Action{TabID: tabID, Time: time.Now(), Type: "navigate", URL: clip(rawURL, 500), Detail: "load " + clip(d, 150)}
+	if m.agentLoad(tabID) {
+		a.By = "agent"
+	}
+	m.st.AddAction(a)
 }
 
 // actionsEnabled reports whether the page script is injected.

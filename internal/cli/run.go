@@ -3,9 +3,12 @@ package cli
 import (
 	"bufio"
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"os/signal"
@@ -19,6 +22,7 @@ import (
 	"github.com/dineshanjana/devpeek/internal/api"
 	"github.com/dineshanjana/devpeek/internal/backend"
 	"github.com/dineshanjana/devpeek/internal/client"
+	"github.com/dineshanjana/devpeek/internal/proc"
 )
 
 func runCmd() *cobra.Command {
@@ -38,7 +42,12 @@ The command also gets DEVPEEK_ENDPOINT/DEVPEEK_TOKEN (used by the Go
 middleware) and, unless already set, OTEL_SERVICE_NAME and
 OTEL_EXPORTER_OTLP_ENDPOINT pointing at Devpeek's OpenTelemetry receiver
 (with OTEL_BSP_SCHEDULE_DELAY and OTEL_BLRP_SCHEDULE_DELAY at 200ms, so
-spans show up live instead of every 5 seconds).`,
+spans show up live instead of every 5 seconds).
+
+In the Devpeek panel chat, the agent can ask to restart the command after it
+changed the code; the panel asks you first. Devpeek stops the command and
+everything it started (the server that "go run" builds, for example) and
+runs it again in this terminal.`,
 		Example: `  devpeek run -- go run ./cmd/api
   devpeek run --name web -- npm run dev
   devpeek run -- python manage.py runserver`,
@@ -272,46 +281,8 @@ func runService(name string, args []string, setEnv bool) (int, error) {
 		}
 	}
 
-	cmd := exec.Command(args[0], args[1:]...)
-	cmd.Env = env
-	cmd.Stdin = os.Stdin
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return 1, err
-	}
-	stderr, err := cmd.StderrPipe()
-	if err != nil {
-		return 1, err
-	}
-	if err := cmd.Start(); err != nil {
-		return 1, fmt.Errorf("start %s: %w", args[0], err)
-	}
-	fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("devpeek: running %q as service %q (pid %d)", strings.Join(args, " "), name, cmd.Process.Pid)))
-	ship.add(backend.Log{Time: time.Now(), Level: backend.LevelInfo, Message: "devpeek run: started " + strings.Join(args, " ")})
-
-	// Ctrl+C reaches the whole console group, so the command gets it too.
-	// Devpeek waits for it to exit (to keep its last lines); a second
-	// Ctrl+C kills it.
-	sigs := make(chan os.Signal, 2)
-	signal.Notify(sigs, os.Interrupt)
-	defer signal.Stop(sigs)
-	go func() {
-		n := 0
-		for range sigs {
-			n++
-			if n >= 2 && cmd.Process != nil {
-				_ = cmd.Process.Kill()
-			}
-		}
-	}()
-
 	outG := &lineGrouper{stream: "stdout", out: ship.add}
 	errG := &lineGrouper{stream: "stderr", out: ship.add}
-	var wg sync.WaitGroup
-	wg.Add(2)
-	go func() { defer wg.Done(); tee(stdout, os.Stdout, outG) }()
-	go func() { defer wg.Done(); tee(stderr, os.Stderr, errG) }()
-
 	done := make(chan struct{})
 	go func() {
 		t := time.NewTicker(250 * time.Millisecond)
@@ -327,29 +298,175 @@ func runService(name string, args []string, setEnv bool) (int, error) {
 			}
 		}
 	}()
+	defer close(done)
 
-	wg.Wait()
-	waitErr := cmd.Wait()
-	close(done)
-	outG.close()
-	errG.close()
-	code := 0
-	var exitErr *exec.ExitError
-	if errors.As(waitErr, &exitErr) {
-		code = exitErr.ExitCode()
-	} else if waitErr != nil {
-		code = 1
+	// The panel's agent can ask Devpeek to restart this service after it
+	// changed the code.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	ctl := newRunControl(name, strings.Join(args, " "))
+	go ctl.poll(ctx)
+
+	// Ctrl+C reaches the whole console group, so the command gets it too.
+	// Devpeek waits for it to exit (to keep its last lines); a second
+	// Ctrl+C kills it.
+	sigs := make(chan os.Signal, 2)
+	signal.Notify(sigs, os.Interrupt)
+	defer signal.Stop(sigs)
+	var cur struct {
+		sync.Mutex
+		cmd         *exec.Cmd
+		interrupted bool
 	}
-	lvl := backend.LevelInfo
-	if code != 0 {
-		lvl = backend.LevelError
+	go func() {
+		n := 0
+		for range sigs {
+			n++
+			cur.Lock()
+			cur.interrupted = true
+			if n >= 2 && cur.cmd != nil && cur.cmd.Process != nil {
+				_ = cur.cmd.Process.Kill()
+			}
+			cur.Unlock()
+		}
+	}()
+
+	restartID := ""
+	for {
+		cmd := exec.Command(args[0], args[1:]...)
+		cmd.Env = env
+		cmd.Stdin = os.Stdin
+		stdout, err := cmd.StdoutPipe()
+		if err != nil {
+			ctl.ack(restartID, err)
+			return 1, err
+		}
+		stderr, err := cmd.StderrPipe()
+		if err != nil {
+			ctl.ack(restartID, err)
+			return 1, err
+		}
+		if err := cmd.Start(); err != nil {
+			err = fmt.Errorf("start %s: %w", args[0], err)
+			ctl.ack(restartID, err)
+			return 1, err
+		}
+		cur.Lock()
+		cur.cmd = cmd
+		cur.Unlock()
+		verb := "started"
+		if restartID != "" {
+			verb = "restarted"
+		}
+		fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("devpeek: %s %q as service %q (pid %d)", verb, strings.Join(args, " "), name, cmd.Process.Pid)))
+		ship.add(backend.Log{Time: time.Now(), Level: backend.LevelInfo, Message: "devpeek run: " + verb + " " + strings.Join(args, " ")})
+		ctl.ack(restartID, nil)
+		restartID = ""
+
+		exited := make(chan error, 1)
+		go func() {
+			var wg sync.WaitGroup
+			wg.Add(2)
+			go func() { defer wg.Done(); tee(stdout, os.Stdout, outG) }()
+			go func() { defer wg.Done(); tee(stderr, os.Stderr, errG) }()
+			wg.Wait()
+			exited <- cmd.Wait()
+		}()
+
+		select {
+		case rid := <-ctl.restarts:
+			fmt.Fprintln(os.Stderr, dim("devpeek: restarting (the agent in the Devpeek panel asked, and you allowed it)"))
+			ship.add(backend.Log{Time: time.Now(), Level: backend.LevelInfo, Message: "devpeek run: restarting at the agent's request"})
+			proc.KillTree(cmd.Process)
+			<-exited
+			outG.close()
+			errG.close()
+			cur.Lock()
+			stop := cur.interrupted
+			cur.Unlock()
+			if stop {
+				ctl.ack(rid, errors.New("the user pressed Ctrl+C"))
+				return 130, nil
+			}
+			restartID = rid
+			continue
+		case waitErr := <-exited:
+			outG.close()
+			errG.close()
+			code := 0
+			var exitErr *exec.ExitError
+			if errors.As(waitErr, &exitErr) {
+				code = exitErr.ExitCode()
+			} else if waitErr != nil {
+				code = 1
+			}
+			lvl := backend.LevelInfo
+			if code != 0 {
+				lvl = backend.LevelError
+			}
+			ship.add(backend.Log{Time: time.Now(), Level: lvl, Message: fmt.Sprintf("devpeek run: process exited with code %d", code)})
+			ship.flush()
+			if ship.dropped > 0 {
+				fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("devpeek: %d log lines were not recorded (queue full)", ship.dropped)))
+			}
+			return code, nil
+		}
 	}
-	ship.add(backend.Log{Time: time.Now(), Level: lvl, Message: fmt.Sprintf("devpeek run: process exited with code %d", code)})
-	ship.flush()
-	if ship.dropped > 0 {
-		fmt.Fprintln(os.Stderr, dim(fmt.Sprintf("devpeek: %d log lines were not recorded (queue full)", ship.dropped)))
+}
+
+// runControl keeps a long poll open to the daemon for restart requests.
+type runControl struct {
+	instance, service, command string
+	restarts                   chan string
+}
+
+func newRunControl(service, command string) *runControl {
+	b := make([]byte, 6)
+	_, _ = rand.Read(b)
+	return &runControl{instance: hex.EncodeToString(b), service: service, command: command, restarts: make(chan string, 1)}
+}
+
+func (rc *runControl) poll(ctx context.Context) {
+	q := url.Values{"instance": {rc.instance}, "service": {rc.service}, "command": {rc.command}}
+	for ctx.Err() == nil {
+		c, err := client.New()
+		if err == nil {
+			var resp api.RunControlResponse
+			if err = c.Get(ctx, "/v1/backend/control", q, &resp); err == nil {
+				if resp.Restart != "" {
+					select {
+					case rc.restarts <- resp.Restart:
+					default:
+						rc.ack(resp.Restart, errors.New("a restart is already under way"))
+					}
+				}
+				continue
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-time.After(5 * time.Second):
+		}
 	}
-	return code, nil
+}
+
+// ack tells the daemon a restart is done (err nil) or failed.
+func (rc *runControl) ack(id string, err error) {
+	if id == "" {
+		return
+	}
+	c, cerr := client.New()
+	if cerr != nil {
+		return
+	}
+	a := api.RunAck{Instance: rc.instance, Restart: id}
+	if err != nil {
+		a.Error = err.Error()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_ = c.Post(ctx, "/v1/backend/control/ack", a, nil)
 }
 
 // tee copies output through unchanged (colours, partial lines) and feeds

@@ -512,3 +512,59 @@ func TestProjects(t *testing.T) {
 		t.Errorf("remembered: %q %q", p, src)
 	}
 }
+
+func TestBrowserNoteAndResult(t *testing.T) {
+	m, rec, proj := fakeManager(t, "claude")
+	if !strings.Contains(m.note(), "browser_replay_actions") || !strings.Contains(m.note(), "at most 3 times") {
+		t.Errorf("the note should describe the verify loop: %s", m.note())
+	}
+	m.opts.Browser = "off"
+	if strings.Contains(m.note(), "browser_") {
+		t.Error("no browser tools when browser control is off")
+	}
+	m.opts.Browser = "ask"
+	if _, err := m.Send(context.Background(), Message{Tab: "T1", Text: "hi", Display: "hi", Origin: "http://localhost:5173", Image: "shot.jpg"}); err != nil {
+		t.Fatal(err)
+	}
+	rec.wait(t, func(e Event) bool { return e.Type == "done" })
+	chat := m.State(context.Background(), "T1", "").Chat.ID
+	info, ok := m.Info(chat)
+	if !ok || info.Origin != "http://localhost:5173" || info.Tab != "T1" || info.Agent != "Claude Code" {
+		t.Fatalf("info = %+v", info)
+	}
+	if _, img := m.LastEdit(chat); img != "shot.jpg" {
+		t.Errorf("last image = %q", img)
+	}
+
+	// Browser use: "allow for this chat" covers every later action.
+	res := make(chan error, 1)
+	go func() { res <- m.AskBrowser(context.Background(), chat, `Click button "Save"`, "") }()
+	q := rec.wait(t, func(e Event) bool { return e.Type == "approval" && e.Kind == "browser" && e.Status == "pending" })
+	_ = m.Answer(q.ID, AllowChat)
+	if err := <-res; err != nil {
+		t.Fatal(err)
+	}
+	if err := m.AskBrowser(context.Background(), chat, "Press Enter", ""); err != nil {
+		t.Errorf("second action asked again: %v", err)
+	}
+	if err := m.AskBrowser(context.Background(), "c_gone", "x", ""); err == nil {
+		t.Error("an ended chat can't use the browser")
+	}
+
+	// The result lists the files the agent changed in this turn.
+	m.mu.Lock()
+	c := m.convs[chat]
+	m.mu.Unlock()
+	c.emit(Event{Type: "tool", ID: "t1", Tool: "Edit", Status: "ok", path: filepath.Join(proj, "src", "app.js")})
+	c.emit(Event{Type: "tool", ID: "t2", Tool: "Read", Status: "ok", path: filepath.Join(proj, "README.md")})
+	if err := m.ShowResult(chat, Result{Summary: "fixed", Checks: []Check{{Check: "200", OK: true}}, After: "s_1"}); err != nil {
+		t.Fatal(err)
+	}
+	r := rec.wait(t, func(e Event) bool { return e.Type == "result" })
+	if len(r.Files) != 1 || r.Files[0] != "src/app.js" || r.After != "s_1" || r.Text != "fixed" {
+		t.Errorf("result = %+v", r)
+	}
+	if t0, _ := m.LastEdit(chat); t0.IsZero() {
+		t.Error("the edit time should be known")
+	}
+}

@@ -263,6 +263,9 @@ type Action struct {
 	Selector string `json:"selector,omitempty"`
 	URL      string `json:"url,omitempty"`    // page URL at the time
 	Detail   string `json:"detail,omitempty"` // "Enter", "12 characters", "→ /settings"
+	// By is "agent" when an agent caused the action through Devpeek's
+	// browser tools; empty for the user.
+	By string `json:"by,omitempty"`
 }
 
 // Screenshot is a JPEG of a tab, taken when something failed or for a capsule.

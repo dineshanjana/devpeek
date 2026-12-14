@@ -38,6 +38,14 @@ const systemNote = "You are running inside the Devpeek panel, next to the user's
 	"The user approves file edits and commands in the panel. If one is denied, do not retry it the same way: explain, or ask what they want. " +
 	"After you change code, the dev server usually reloads the page; tell the user what to check, or call the devpeek tool expect_request to confirm the fix against real traffic."
 
+// browserNote is added when the agent may use the browser. %d is the
+// number of fix attempts before it stops and asks.
+const browserNote = " You can use the user's browser tab with the devpeek tools browser_snapshot, browser_click, browser_type, browser_select, browser_press, browser_navigate, browser_replay_actions, browser_screenshot and wait_for_reload; the user approves browser use in the panel. " +
+	"To fix a bug, work in this loop: 1. Reproduce: browser_replay_actions repeats the user's last steps (or use the browser tools), and get_failed_requests confirms the same failure. " +
+	"2. Fix: read the trace and the code, then edit. 3. Reload: call wait_for_reload; if you changed backend code that runs under devpeek run, call restart_backend first, then browser_navigate with reload true. " +
+	"4. Verify: repeat the steps and check the result with get_failed_requests, expect_request or browser_snapshot. Still failing: go back to 2, at most %d times, then stop and ask the user. " +
+	"5. Finish with show_result: a one-line summary and the checks you made (each ok or not); it shows the user before and after screenshots. Never type real passwords or personal data into the page."
+
 // Options configure a Manager.
 type Options struct {
 	Dir       string                        // per-chat files (settings, MCP config): ~/.devpeek/agent
@@ -47,6 +55,8 @@ type Options struct {
 	Projects  map[string]string             // host -> folder, from the config
 	StartDir  string                        // the folder `devpeek start` ran in
 	BudgetUSD float64                       // Claude Code --max-budget-usd (0 = none)
+	Browser   string                        // off | ask | allow: the agent's browser tools
+	Rounds    int                           // fix attempts before the agent asks (verify loop)
 	Detect    func(context.Context) []Agent // tests replace this
 	Log       *slog.Logger
 }
@@ -74,6 +84,7 @@ type Conversation struct {
 	Project   string
 	SessionID string // the agent's own session or thread ID, for resuming
 	Mode      string // Codex sandbox: workspace-write | read-only ("" = not chosen yet)
+	Origin    string // the app's origin, from the first message
 
 	m          *Manager
 	events     []Event
@@ -87,6 +98,8 @@ type Conversation struct {
 	flushT     *time.Timer
 	started    time.Time
 	idleT      *time.Timer
+	lastImage  string    // screenshot of the latest user message that had one
+	lastEdit   time.Time // when the agent last changed a file
 }
 
 type process struct {
@@ -321,6 +334,7 @@ type Message struct {
 	Display string   // what the panel shows as the user's message
 	Attach  []string // labels of attachments, for the panel
 	Image   string   // screenshot file (Codex: --image; Claude Code: inline)
+	Origin  string   // the app's origin (scheme://host:port): where browser tools may go
 }
 
 // Send starts a chat in the tab or continues it, and returns the chat ID.
@@ -349,6 +363,12 @@ func (m *Manager) Send(ctx context.Context, msg Message) (string, error) {
 		c = m.newConv(msg.Tab, agentID, project)
 	}
 	m.mu.Lock()
+	if c.Origin == "" {
+		c.Origin = msg.Origin
+	}
+	if msg.Image != "" {
+		c.lastImage = msg.Image
+	}
 	if c.running {
 		m.mu.Unlock()
 		return "", errors.New("the agent is still working: wait, or press Stop")
@@ -456,7 +476,7 @@ func (m *Manager) startClaude(c *Conversation, ag Agent) (*process, error) {
 	}
 	exe := filepath.ToSlash(m.opts.Exe)
 	mcp, _ := json.Marshal(map[string]any{"mcpServers": map[string]any{
-		"devpeek": map[string]any{"type": "stdio", "command": exe, "args": []string{"mcp"}}}})
+		"devpeek": map[string]any{"type": "stdio", "command": exe, "args": []string{"mcp", "--conversation", c.ID}}}})
 	hook := `"` + exe + `" agent approve --conversation ` + c.ID
 	settings, _ := json.Marshal(map[string]any{"hooks": map[string]any{
 		"PreToolUse": []any{map[string]any{"hooks": []any{map[string]any{
@@ -471,7 +491,7 @@ func (m *Manager) startClaude(c *Conversation, ag Agent) (*process, error) {
 	args := append(append([]string{}, ag.prefix...),
 		"-p", "--input-format", "stream-json", "--output-format", "stream-json", "--verbose",
 		"--include-partial-messages", "--permission-mode", "default",
-		"--mcp-config", mcpFile, "--settings", setFile, "--append-system-prompt", systemNote)
+		"--mcp-config", mcpFile, "--settings", setFile, "--append-system-prompt", m.note())
 	if m.opts.BudgetUSD > 0 {
 		args = append(args, "--max-budget-usd", fmt.Sprintf("%.2f", m.opts.BudgetUSD))
 	}
@@ -549,7 +569,7 @@ func (m *Manager) codexTurn(c *Conversation, ag Agent, msg Message) error {
 	}
 	args := append(append([]string{}, ag.prefix...), "exec", "--json",
 		"-c", "mcp_servers.devpeek.command="+tomlString(filepath.ToSlash(m.opts.Exe)),
-		"-c", `mcp_servers.devpeek.args=["mcp"]`,
+		"-c", `mcp_servers.devpeek.args=["mcp","--conversation","`+c.ID+`"]`,
 		"-s", mode, "-C", c.Project, "--skip-git-repo-check")
 	prompt := msg.Text
 	m.mu.Lock()
@@ -558,7 +578,7 @@ func (m *Manager) codexTurn(c *Conversation, ag Agent, msg Message) error {
 	if sid != "" {
 		args = append(args, "resume", sid)
 	} else {
-		prompt = systemNote + "\n\n" + prompt
+		prompt = m.note() + "\n\n" + prompt
 	}
 	if msg.Image != "" {
 		args = append(args, "--image", msg.Image)
@@ -937,7 +957,7 @@ func (m *Manager) ask(ctx context.Context, c *Conversation, a *ask) string {
 		switch a.kind {
 		case "edit":
 			c.allowEdits = true
-		case "command", "tool":
+		case "command", "tool", "browser":
 			c.allowed[a.key] = true
 		}
 	}

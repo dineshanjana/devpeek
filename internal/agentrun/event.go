@@ -9,7 +9,7 @@ import (
 // Event is one entry in a chat, as the panel shows it.
 type Event struct {
 	Seq  int       `json:"seq"`
-	Type string    `json:"type"` // user | text | tool | approval | done | error | note
+	Type string    `json:"type"` // user | text | tool | approval | done | error | note | result
 	Time time.Time `json:"time"`
 
 	Text   string   `json:"text,omitempty"`   // user message, agent text, error text
@@ -21,6 +21,11 @@ type Event struct {
 	Summary string `json:"summary,omitempty"` // one line: file, command, pattern…
 	Detail  string `json:"detail,omitempty"`  // approval: diff or full command
 	Status  string `json:"status,omitempty"`  // tool: running | ok | failed; approval: pending | allowed | allowed_chat | denied
+
+	Checks []Check  `json:"checks,omitempty"` // result: what the agent verified
+	Files  []string `json:"files,omitempty"`  // result: files the agent changed in this chat
+	Before string   `json:"before,omitempty"` // result: screenshot ID before the fix
+	After  string   `json:"after,omitempty"`  // result: screenshot ID after the fix
 
 	CostUSD float64 `json:"cost_usd,omitempty"` // done (Claude Code)
 	Failed  bool    `json:"failed,omitempty"`   // done: the turn ended with an error
