@@ -45,6 +45,9 @@ func hookCmd() *cobra.Command {
 			if s := agentsetup.Status(ctx, c, since); s != "" {
 				fmt.Println(s)
 			}
+			if s := agentsetup.Moments(ctx, c, c); s != "" {
+				fmt.Println(s)
+			}
 			return nil
 		},
 	}

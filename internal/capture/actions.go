@@ -32,6 +32,7 @@ const actionScript = `(() => {
     try { delete window.` + bindingName + `; } catch (e) {}
     let budget = 30, last = Date.now();
     const emit = (t, el, d) => {
+      if (el && el.localName === "devpeek-panel") return; // Devpeek's own panel
       const now = Date.now();
       budget = Math.min(30, budget + (now - last) * 0.03); last = now;
       if (budget < 1) return;
@@ -252,22 +253,15 @@ func (m *Manager) Screenshot(ctx context.Context, tabID string) ([]byte, string,
 	if sess == nil {
 		return nil, "", errors.New("no recorded page for that tab")
 	}
-	c, cancel := context.WithTimeout(ctx, 6*time.Second)
-	defer cancel()
-	var out struct {
-		Data []byte `json:"data"`
-	}
-	err := m.conn.Send(c, sess.id, "Page.captureScreenshot", map[string]any{
-		"format": "jpeg", "quality": 55, "optimizeForSpeed": true,
-	}, &out)
+	data, err := m.capture(ctx, sess, nil, 55)
 	if err != nil {
-		return nil, "", fmt.Errorf("screenshot: %w", err)
+		return nil, "", err
 	}
 	u := ""
 	if t, ok := m.st.Tab(sess.tabID); ok {
 		u = t.URL
 	}
-	return out.Data, u, nil
+	return data, u, nil
 }
 
 // pageSession finds a tab's page session by ID or by a unique ID prefix

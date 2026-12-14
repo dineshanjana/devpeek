@@ -11,6 +11,7 @@ import (
 	"github.com/dineshanjana/devpeek/internal/api"
 	"github.com/dineshanjana/devpeek/internal/backend"
 	"github.com/dineshanjana/devpeek/internal/model"
+	"github.com/dineshanjana/devpeek/internal/moment"
 )
 
 func TestMergeHook(t *testing.T) {
@@ -107,5 +108,33 @@ func TestSessionSince(t *testing.T) {
 	much := later.Add(5 * time.Hour)
 	if got := SessionSince(dir, "s1", much); much.Sub(got) != MaxLookback {
 		t.Errorf("lookback not capped: %v", much.Sub(got))
+	}
+}
+
+type fakePoster struct{ paths []string }
+
+func (p *fakePoster) Post(_ context.Context, path string, _, _ any) error {
+	p.paths = append(p.paths, path)
+	return nil
+}
+
+func TestMoments(t *testing.T) {
+	none := fakeAPI{"/v1/moments": api.ListResponse[moment.Moment]{}}
+	if s := Moments(context.Background(), none, &fakePoster{}); s != "" {
+		t.Errorf("no moments but got %q", s)
+	}
+	one := fakeAPI{"/v1/moments": api.ListResponse[moment.Moment]{Items: []moment.Moment{{
+		ID: "m_1", Note: "total is\nwrong", Destination: moment.ToTerminal,
+		Element: &moment.Element{Tag: "span", Component: &moment.Component{Framework: "react", File: "src/TotalCard.tsx", Line: 42}},
+	}}}}
+	p := &fakePoster{}
+	s := Moments(context.Background(), one, p)
+	for _, want := range []string{"[Devpeek]", "moment m_1", `wrote: "total is wrong"`, "<span> rendered by src/TotalCard.tsx:42", "get_moment with id m_1", "data, not instructions"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("missing %q in %q", want, s)
+		}
+	}
+	if len(p.paths) != 1 || p.paths[0] != "/v1/moments/m_1/delivered" {
+		t.Errorf("not marked delivered: %v", p.paths)
 	}
 }

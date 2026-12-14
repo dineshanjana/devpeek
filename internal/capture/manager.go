@@ -16,6 +16,7 @@ import (
 	"github.com/dineshanjana/devpeek/internal/config"
 	"github.com/dineshanjana/devpeek/internal/correlate"
 	"github.com/dineshanjana/devpeek/internal/model"
+	"github.com/dineshanjana/devpeek/internal/moment"
 	"github.com/dineshanjana/devpeek/internal/store"
 )
 
@@ -27,6 +28,8 @@ type session struct {
 	parent   string
 	ready    chan struct{} // closed when domains are enabled
 	leaving  bool          // detached by Devpeek because the tab left scope
+	panelCtx int           // execution context of the Agent Mode panel's world (top frame)
+	picking  bool          // the user is pointing at an element
 }
 
 // Options configures a Manager.
@@ -38,6 +41,9 @@ type Options struct {
 	// Attached is true when the browser belongs to the user: Devpeek never
 	// closes it and opens new tabs instead of reusing blank ones.
 	Attached bool
+	// Panel builds and sends Agent Mode moments. nil turns the in-page panel
+	// off. The panel is never added to an attached (personal) browser.
+	Panel PanelHandler
 }
 
 // Manager owns one browser connection.
@@ -59,6 +65,7 @@ type Manager struct {
 	attaching map[string]bool     // targets with an attachToTarget in flight
 
 	limiter actionLimiter
+	panel   panelState
 }
 
 // New creates a Manager for an open connection.
@@ -75,6 +82,9 @@ func New(conn *cdp.Conn, st *store.Store, cfg config.Config, log *slog.Logger, o
 		navs:      map[string]uint64{},
 		pinned:    map[string]bool{},
 		attaching: map[string]bool{},
+		panel: panelState{
+			picked: map[string]*moment.Element{}, failures: map[string]failCount{}, counted: map[uint64]bool{}, domOn: map[string]bool{},
+		},
 	}
 	m.corr = correlate.New(st, correlate.Options{
 		IgnoreURLs:   cfg.Capture.IgnoreURLs,
@@ -136,6 +146,9 @@ func (m *Manager) Run(ctx context.Context) error {
 	defer wg.Wait()
 
 	go m.screenshotsOnFailure(ctx)
+	if m.panelOn() {
+		go m.panelBadges(ctx)
+	}
 	go func() {
 		if err := m.configure(ctx); err != nil {
 			m.log.Error("configure browser", "err", err)
@@ -245,6 +258,12 @@ func (m *Manager) handle(ctx context.Context, ev cdp.Event) {
 				m.navs[s.tabID]++
 			}
 			m.mu.Unlock()
+			if top {
+				// The element the user pointed at belongs to the old document.
+				m.panel.mu.Lock()
+				delete(m.panel.picked, s.tabID)
+				m.panel.mu.Unlock()
+			}
 			if top && m.recording(ev.SessionID) {
 				m.navigated(s.tabID, p.Frame.URL)
 			}
@@ -260,7 +279,25 @@ func (m *Manager) handle(ctx context.Context, ev cdp.Event) {
 			m.exception(ev.SessionID, &p)
 		}
 	case ev.Method == "Runtime.bindingCalled":
+		var p struct {
+			Name      string `json:"name"`
+			Payload   string `json:"payload"`
+			ContextID int    `json:"executionContextId"`
+		}
+		if json.Unmarshal(ev.Params, &p) == nil && p.Name == panelBinding {
+			go m.panelCalled(ctx, ev.SessionID, p.ContextID, p.Payload)
+			break
+		}
 		m.bindingCalled(ev.SessionID, ev.Params)
+	case ev.Method == "Runtime.executionContextCreated" || ev.Method == "Runtime.executionContextDestroyed" ||
+		ev.Method == "Runtime.executionContextsCleared":
+		if m.panelOn() {
+			m.contextEvent(ev.SessionID, ev.Method, ev.Params)
+		}
+	case ev.Method == "Overlay.inspectNodeRequested":
+		if m.panelOn() {
+			go m.inspected(ctx, ev.SessionID, ev.Params)
+		}
 	case ev.Method == "Log.entryAdded":
 		var p cdp.LogEntryAdded
 		if json.Unmarshal(ev.Params, &p) == nil && m.recording(ev.SessionID) {
@@ -328,6 +365,9 @@ func (m *Manager) setupSession(ctx context.Context, s *session, waiting bool) {
 	if (s.typ == "page" || s.typ == "iframe") && m.actionsEnabled() {
 		m.installActions(c, s.id)
 	}
+	if s.typ == "page" && s.parent == "" && m.panelOn() {
+		m.installPanel(c, s.id)
+	}
 	if s.typ == "page" || s.typ == "iframe" {
 		send("Target.setAutoAttach", map[string]any{"autoAttach": true, "waitForDebuggerOnStart": true, "flatten": true})
 	}
@@ -345,6 +385,13 @@ func (m *Manager) detached(sessionID string) {
 	}
 	m.mu.Unlock()
 	m.corr.SessionClosed(sessionID)
+	m.panel.mu.Lock()
+	delete(m.panel.domOn, sessionID)
+	if s != nil && s.parent == "" && !replaced {
+		delete(m.panel.picked, s.tabID)
+		delete(m.panel.failures, s.tabID)
+	}
+	m.panel.mu.Unlock()
 	if s != nil && s.parent == "" && trafficTypes[s.typ] && !replaced {
 		state := "closed"
 		if s.leaving {

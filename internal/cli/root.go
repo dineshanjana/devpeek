@@ -64,7 +64,7 @@ Agents: claude mcp add --scope user devpeek -- devpeek mcp`,
 		startCmd(), stopCmd(), statusCmd(), openCmd(), tabsCmd(),
 		requestsCmd("requests", false), requestsCmd("errors", true), searchCmd(),
 		inspectCmd(), endpointsCmd(), consoleCmd(), watchCmd(), exportCmd(),
-		curlCmd(), replayCmd(), resetCmd(), wsCmd(), doctorCmd(), snapshotCmd(), diffCmd(), tuiCmd(), runCmd(), logsCmd(), traceCmd(), capsuleCmd(), screenshotCmd(), actionsCmd(), hookCmd(), agentCmd(), historyCmd(),
+		curlCmd(), replayCmd(), resetCmd(), wsCmd(), doctorCmd(), snapshotCmd(), diffCmd(), tuiCmd(), runCmd(), logsCmd(), traceCmd(), capsuleCmd(), momentCmd(), screenshotCmd(), actionsCmd(), hookCmd(), agentCmd(), historyCmd(),
 		specCmd(), typesCmd(), testCmd(), fixturesCmd(), mockCmd(), contractCmd(),
 		mcpCmd(), configCmd(), daemonCmd(),
 	)
@@ -425,7 +425,11 @@ func daemonCmd() *cobra.Command {
 			}
 			ctx, cancel := ctxWithSignals()
 			defer cancel()
-			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: slog.LevelInfo}))
+			level := slog.LevelInfo
+			if os.Getenv("DEVPEEK_DEBUG") != "" {
+				level = slog.LevelDebug // troubleshooting: DEVPEEK_DEBUG=1 devpeek start
+			}
+			log := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 			err = daemon.Run(ctx, cfg, daemon.Options{OpenURL: open, Headless: headless, Roots: roots, Attach: attach, AllTabs: allTabs}, log)
 			if err != nil {
 				log.Error("daemon exited", "err", err)

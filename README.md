@@ -28,6 +28,7 @@ Response body
 * **Passive recording.** Use your app normally and every request is kept: across tabs, reloads and navigations.
 * **Request → source line.** Each request shows the line of *your* code that sent it, resolved through your dev server's source maps.
 * **Built for agents.** A read-only MCP server lets Claude Code, Codex and other MCP clients query traffic, and `expect_request` lets an agent **verify its own fix** against real traffic.
+* **Point, don't describe.** Click the Devpeek button in the browser, point at what's wrong and write a note. Your agent gets the screenshot, the component and source line, and the requests and errors behind it.
 * **Full stack.** Connect your backend and each request shows the handler, queries and log lines it caused.
 * **Traffic → code.** Turn what you clicked through into an OpenAPI spec, TypeScript/Zod/Go types, tests, fixtures and a mock API, and catch frontend/backend contract bugs before they ship.
 * **Local and private.** Nothing leaves your machine. Secrets are redacted before anything reaches an agent.
@@ -116,11 +117,13 @@ Then ask your agent: *"Saving my profile fails. Check Devpeek and fix it."*
 | `generate_types` | TypeScript, Zod or Go types for one endpoint's request, response and error bodies |
 | `check_contract` | Compares what the frontend actually sent with the Go structs that decode it, or with an OpenAPI file |
 | `get_capsule` | A [bug capsule](#share-a-bug-capsules): the user's steps, failed requests, console and backend errors. Live (`last: "2m"`) or from a capsule file |
+| `get_moment` | A [browser moment](#ask-your-agent-from-the-browser) the user sent from the Devpeek panel: their note, a screenshot, the element and component they pointed at, related requests and errors |
+| `list_moments` | Moments the user sent, newest first, and whether an agent has read each one |
 | `get_user_actions` | What the user did in the page: clicks, form changes (never the typed values), submits, navigations |
 | `list_sessions` | Saved [history](#history) sessions |
 | `search_history` | Search past sessions by text, method or status; one request in full with `session` + `request_id` |
 
-All tools are read-only, bounded (item and body-size limits), and **always redacted**.
+All tools are read-only, bounded (item and body-size limits), and **always redacted**. `get_moment` is the one tool that returns an image: the screenshot of a moment the user chose to send.
 
 ## Commands
 
@@ -156,12 +159,13 @@ All tools are read-only, bounded (item and body-size limits), and **always redac
 | `devpeek contract [--go dir] [--spec file] [--strict]` | Check captured requests against Go structs or an OpenAPI spec |
 | `devpeek capsule [--last 2m] [--title] [--note] [-o file] [--open] [--md]` | Save the last minutes as a [bug capsule](#share-a-bug-capsules) |
 | `devpeek capsule view\|show\|md <file>` | Open a capsule in the browser, print it, or print it as GitHub Markdown |
+| `devpeek moment [--note] [--element css] [--no-screenshot]` | Save a [browser moment](#ask-your-agent-from-the-browser) for your agent; `list`, `show [id]`, `screenshot [id] -o file` |
 | `devpeek actions [--since] [--tab]` | What you clicked, changed and submitted |
 | `devpeek screenshot [--tab] [-o file]` | Save a screenshot of a recorded tab |
 | `devpeek history [search\|show\|name\|rm]` | Past sessions saved on disk, when [history](#history) is on |
 | `devpeek agent setup claude [--scope] [--dry-run] [--remove]` | Add the [prompt hook](#agents-prompt-hook-and-instructions) to Claude Code |
 | `devpeek agent snippet [--write CLAUDE.md]` | Instructions for `CLAUDE.md` / `AGENTS.md` |
-| `devpeek reset` | Clear captured requests, console entries, user actions, screenshots and backend data |
+| `devpeek reset` | Clear captured requests, console entries, user actions, screenshots, moments and backend data |
 | `devpeek export --format json\|jsonl\|har [-o file]` | Export (redacted by default). HAR opens in Chrome DevTools, Charles, Fiddler… |
 | `devpeek mcp` | MCP server over stdio |
 | `devpeek config path\|show` | File locations / effective config |
@@ -421,7 +425,42 @@ A capsule holds the steps you took (clicks, form changes, submits, navigations),
 
 **What's recorded about your clicks.** Devpeek describes what you clicked or changed (`changed date field "Date of birth" (typed 10 characters)`), never what you typed. A select records the chosen option and a checkbox its state. Turn it off with `capture.actions: false`.
 
-**Screenshots** are taken when a request fails or the page throws, at most one every 5 seconds per tab, and kept in memory (the newest 8). `--no-screenshots` leaves them out of a capsule, and `capture.screenshots: false` turns them off. Screenshots show the page as it was, so **look at them before you share a capsule**: redaction can't hide text in an image. Agents get only their descriptions, never the images.
+**Screenshots** are taken when a request fails or the page throws, at most one every 5 seconds per tab, and kept in memory (the newest 8). `--no-screenshots` leaves them out of a capsule, and `capture.screenshots: false` turns them off. Screenshots show the page as it was, so **look at them before you share a capsule**: redaction can't hide text in an image. Agents get only their descriptions, never the images. The exception is a [browser moment](#ask-your-agent-from-the-browser): its screenshot is sent to your agent because you chose to send it.
+
+## Ask your agent from the browser
+
+The Chrome window Devpeek opens has a small **Devpeek button on the left edge**. When something looks wrong, you show your agent instead of describing it:
+
+1. Click the button. A panel opens on the right; a red badge on the button counts failed requests and page errors.
+2. Click **Point at an element**, then click the thing that's wrong (a total, a button, an empty list). Chrome highlights it and Devpeek finds the component and source line that rendered it.
+3. Write what's wrong and click **Send** (or Ctrl+Enter).
+
+Devpeek saves a **moment**: your note, a screenshot, the element (React, Vue or Svelte component, `file:line`, props, parent components), the requests that fed it, failed requests with their server and database time, console errors and your last clicks. Before you send, the panel lists everything that will be attached, and you can leave any of it out.
+
+Where it goes:
+
+* **My terminal agent:** the moment waits for your agent. With the [prompt hook](#agents-prompt-hook-and-instructions), your next prompt in Claude Code tells the agent about it; any MCP agent can call `get_moment`. The panel also gives you a prompt to copy.
+* **Bug report:** a [capsule](#share-a-bug-capsules) is written to `~/.devpeek/capsules`, and the panel shows a GitHub-ready Markdown summary.
+
+```text
+[Devpeek] The user sent browser moment m_f33599c5 from the Devpeek panel and wrote: "The total is wrong."
+They pointed at <span> rendered by src/components/TotalCard.tsx:42. Call the devpeek MCP tool get_moment …
+```
+
+From the terminal:
+
+```bash
+devpeek moment --note "The total is wrong" --element ".total-value"   # same moment, without the panel
+devpeek moment list                   # newest first, with what happened to each
+devpeek moment show [id]              # the Markdown an agent sees (default: the latest)
+devpeek moment screenshot [id] -o shot.jpg
+```
+
+**What's in the screenshot:** the Devpeek panel is hidden, password, card-number and one-time-code fields are covered (add `data-devpeek-mask` to any element to cover it too), and the element you pointed at is outlined. Other text on the page is shown as it is, and **screenshots go to your agent's AI provider**. So the first time, the panel leaves the screenshot out until you add it (`agent.screenshots: ask`); set `always` or `never` to change that.
+
+**The page can't reach the panel.** The panel runs in a separate, isolated script context that only Devpeek can talk to, inside a closed shadow root, so the app's own scripts can't read it, click it or send messages to your agent through it. Clicks and typing in the panel aren't recorded as user actions. The panel is only added to the browser Devpeek launched, never to your own browser with `--attach`; `agent.panel: false` turns it off, and Ctrl+Shift+. hides the button.
+
+Moments are kept in memory (the newest 50) and their screenshots in `~/.devpeek/moments`, which is emptied when Devpeek starts.
 
 ## Agents: prompt hook and instructions
 
@@ -436,7 +475,7 @@ The **Claude Code hook** runs before each prompt you send. When something failed
 [Devpeek] Browser runtime in the last 4m: 1 failed request: #8 PATCH /api/profile → 500; 2 console errors …
 ```
 
-so the agent knows what broke before you explain it. It says nothing when Devpeek isn't running or nothing new failed, gives up after 2 seconds, ignores your prompt (Claude Code passes it in, but the hook never stores or sends it), and only adds a summary (the agent uses the MCP tools for details). `--dry-run` shows the change first, a `.bak` copy of the settings file is kept, and `--remove` takes it out again.
+so the agent knows what broke before you explain it. It also tells the agent about [browser moments](#ask-your-agent-from-the-browser) you sent from the Devpeek panel, once each. It says nothing when Devpeek isn't running or nothing new failed, gives up after 2 seconds, ignores your prompt (Claude Code passes it in, but the hook never stores or sends it), and only adds a summary (the agent uses the MCP tools for details). `--dry-run` shows the change first, a `.bak` copy of the settings file is kept, and `--remove` takes it out again.
 
 The **snippet** tells agents when to use Devpeek (failed requests first, `sent_by` and `served_by` to find code, `expect_request` to verify). `--write` adds or updates a marked section and leaves the rest of the file alone.
 
@@ -525,6 +564,7 @@ Chrome (managed) ──CDP over WebSocket, 127.0.0.1──► devpeek daemon ─
 * **The OpenTelemetry receiver** listens on `127.0.0.1` only, checks the Host header and refuses browser requests. It needs no token, so any local process can send it data, just like any local process can write to your terminal. It only accepts data; it never returns captured traffic.
 * **The API is locked down:** loopback only, random token in a user-only file (`~/.devpeek/daemon.json`), Host-header check (DNS rebinding) and rejection of browser-originated requests (CSRF).
 * **Capsules, history and screenshots.** Capsules and history files contain redacted data and are saved with user-only permissions. Screenshots can't be redacted; check them before sharing a capsule, or use `--no-screenshots`. The MCP tools never return an unredacted capsule (`--reveal`) or screenshot images.
+* **The Devpeek panel** runs in an isolated script context the page can't reach, and its screenshots hide the panel and cover password, card-number and one-time-code fields. A moment's screenshot goes to your agent only when you include it.
 * **The prompt hook** only asks the local daemon for a summary. It discards the prompt text Claude Code passes to it and never stores or sends it.
 * **Be aware:** anything an agent reads through MCP becomes part of that agent's conversation and is sent to its model provider, unless you use a local model. Review redaction settings before debugging apps with real personal data.
 * **Untrusted content:** captured bodies come from websites and APIs. Results are marked `untrusted_content` so agents treat them as data, not instructions.
@@ -558,6 +598,9 @@ mcp:
   max_body_chars: 4000
 source_maps:
   roots: ["C:/projects/myapp/frontend"]   # the folder you ran `devpeek start` in is added automatically
+agent:
+  panel: true             # the Devpeek button in the managed browser
+  screenshots: ask        # ask | always | never: screenshots in moments
 backend:
   otlp_port: 4318         # OpenTelemetry receiver; -1 turns it off
   max_spans: 10000
@@ -576,6 +619,7 @@ backend:
 * `devpeek contract --go` reads source with `go/ast` and doesn't type-check, so routes built dynamically, handlers chosen at runtime or bodies decoded through `interface{}` can't be followed. Those endpoints are listed with the reason. Handlers that read the body in other languages need `--spec`.
 * The mock doesn't replay WebSockets or streaming responses.
 * User actions come from a script in the page, so clicks inside cross-origin iframes the browser doesn't let Devpeek reach, canvas apps and native dialogs are missing. "After clicked …" in a capsule is the latest action within 10 seconds, a strong hint rather than proof.
+* The Devpeek panel finds components through development builds of React, Vue and Svelte; production builds have no source locations. On React 19 the location comes from a stack trace and is marked `likely`. Pages with a strict content security policy haven't been tested with the panel.
 * Devpeek has no browser extension. To record your everyday Chrome, turn on remote debugging and use [`--attach`](#record-your-own-browser---attach).
 
 ## Try it with the demo app

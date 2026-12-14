@@ -24,6 +24,32 @@ type Config struct {
 	Backend    BackendConfig    `yaml:"backend" json:"backend"`
 	History    HistoryConfig    `yaml:"history" json:"history"`
 	Doctor     DoctorConfig     `yaml:"doctor" json:"doctor"`
+	Agent      AgentConfig      `yaml:"agent" json:"agent"`
+}
+
+// AgentConfig controls Agent Mode: the panel Devpeek adds to pages in its
+// own browser window.
+type AgentConfig struct {
+	// Panel shows the Devpeek button and panel in pages (default true).
+	// Never shown in a browser Devpeek attached to.
+	Panel *bool `yaml:"panel" json:"panel"`
+	// Screenshots: ask (default: off until you include one, then on),
+	// always, or never.
+	Screenshots string `yaml:"screenshots" json:"screenshots"`
+}
+
+// PanelEnabled reports whether pages get the Agent Mode panel.
+func (a AgentConfig) PanelEnabled() bool { return a.Panel == nil || *a.Panel }
+
+// ScreenshotMode is "ask", "always" or "never".
+func (a AgentConfig) ScreenshotMode() string {
+	switch strings.ToLower(strings.TrimSpace(a.Screenshots)) {
+	case "always", "on", "yes", "true":
+		return "always"
+	case "never", "off", "no", "false":
+		return "never"
+	}
+	return "ask"
 }
 
 // HistoryConfig keeps captured traffic on disk across restarts (redacted).
@@ -254,6 +280,12 @@ func merge(dst *Config, src Config) {
 	}
 	if src.Backend.MaxLogs > 0 {
 		dst.Backend.MaxLogs = src.Backend.MaxLogs
+	}
+	if src.Agent.Panel != nil {
+		dst.Agent.Panel = src.Agent.Panel
+	}
+	if src.Agent.Screenshots != "" {
+		dst.Agent.Screenshots = src.Agent.Screenshots
 	}
 	h := src.History
 	dst.History.Enabled = h.Enabled

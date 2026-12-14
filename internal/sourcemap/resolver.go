@@ -329,6 +329,25 @@ func (r *Resolver) localPath(src string) string {
 	return rel
 }
 
+// LocalPath maps a bundler path, URL or file path to a file in the project
+// when one exists (else a cleaned relative path).
+func (r *Resolver) LocalPath(src string) string { return r.localPath(src) }
+
+// Rel shows p relative to the project root that contains it, with forward
+// slashes, or p unchanged when it lies outside every root.
+func (r *Resolver) Rel(p string) string {
+	for _, root := range r.roots {
+		if root == "" {
+			continue
+		}
+		rel, err := filepath.Rel(root, p)
+		if err == nil && rel != "." && !strings.HasPrefix(rel, "..") && !filepath.IsAbs(rel) {
+			return filepath.ToSlash(rel)
+		}
+	}
+	return filepath.ToSlash(p)
+}
+
 // subdirs lists a root's immediate child folders (cached for a minute).
 func (r *Resolver) subdirs(root string) []string {
 	r.mu.Lock()

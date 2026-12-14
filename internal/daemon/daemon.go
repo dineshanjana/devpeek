@@ -26,6 +26,7 @@ import (
 	"github.com/dineshanjana/devpeek/internal/config"
 	"github.com/dineshanjana/devpeek/internal/history"
 	"github.com/dineshanjana/devpeek/internal/model"
+	"github.com/dineshanjana/devpeek/internal/moment"
 	"github.com/dineshanjana/devpeek/internal/nextjs"
 	"github.com/dineshanjana/devpeek/internal/redact"
 	"github.com/dineshanjana/devpeek/internal/sourcemap"
@@ -105,6 +106,11 @@ func Run(ctx context.Context, cfg config.Config, opts Options, log *slog.Logger)
 		StartedAt:   started,
 		Shutdown:    cancel,
 		Log:         log,
+	}
+	srv.Moments = moment.NewStore(filepath.Join(config.Dir(), "moments"), 50)
+	srv.CapsuleDir = filepath.Join(config.Dir(), "capsules")
+	if cfg.Agent.PanelEnabled() {
+		ctl.panel = srv
 	}
 	if cfg.History.Enabled {
 		dir := config.HistoryDir()
@@ -234,11 +240,12 @@ type controller struct {
 
 	attach  string // non-empty: attach to the user's browser
 	allTabs bool
+	panel   capture.PanelHandler // Agent Mode panel (nil = off)
 }
 
 func (c *controller) captureOptions() capture.Options {
 	if c.attach == "" {
-		return capture.Options{}
+		return capture.Options{Panel: c.panel}
 	}
 	o := capture.Options{Attached: true}
 	if !c.allTabs {
@@ -414,6 +421,30 @@ func (c *controller) ScreenshotTab(ctx context.Context, tab, reason string) (mod
 		return model.Screenshot{}, errors.New("browser is not connected")
 	}
 	return mgr.ScreenshotTab(ctx, tab, reason)
+}
+
+// MomentScreenshot, ElementBySelector and ActiveTab serve Agent Mode moments.
+func (c *controller) MomentScreenshot(ctx context.Context, tab string, outline *moment.Rect) ([]byte, error) {
+	mgr := c.manager()
+	if mgr == nil {
+		return nil, errors.New("browser not connected")
+	}
+	return mgr.MomentScreenshot(ctx, tab, outline)
+}
+
+func (c *controller) ElementBySelector(ctx context.Context, tab, css string) (*moment.Element, error) {
+	mgr := c.manager()
+	if mgr == nil {
+		return nil, errors.New("browser not connected")
+	}
+	return mgr.ElementBySelector(ctx, tab, css)
+}
+
+func (c *controller) ActiveTab() string {
+	if mgr := c.manager(); mgr != nil {
+		return mgr.ActiveTab()
+	}
+	return ""
 }
 
 // BrowserVersion reports the connected browser's product and user agent.

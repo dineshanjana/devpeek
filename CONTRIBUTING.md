@@ -25,7 +25,7 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/model` | The normalized records: requests, console entries, user actions, screenshots |
 | `internal/browser` | Find and launch Chrome/Edge/Brave with a debugging port and profile |
 | `internal/cdp` | Minimal CDP client (WebSocket, flat sessions) and the protocol types we use |
-| `internal/capture` | Auto-attach to targets, enable domains, console collector, body fetcher, user-action page script, failure screenshots |
+| `internal/capture` | Auto-attach to targets, enable domains, console collector, body fetcher, user-action page script, failure screenshots, and the Devpeek panel (isolated world, bridge, point mode, component lookup) |
 | `internal/correlate` | CDP Network events → one `model.Request` per request (pure logic) |
 | `internal/store` | Bounded ring buffer, filters, live subscribers |
 | `internal/redact` | Secret redaction applied to every output |
@@ -49,6 +49,7 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/testgen` | Captured requests → Playwright, Go, `.http` and curl tests |
 | `internal/mock` | Mock API server from captured responses |
 | `internal/contract` | Contract checks: Go route/handler/struct discovery with `go/ast`, and OpenAPI loading |
+| `internal/moment` | Browser moments from the Devpeek panel: in-memory store, screenshot files and the agent Markdown |
 | `internal/capsule` | Bug capsule format, Markdown issue body and the self-contained HTML viewer |
 | `internal/history` | On-disk sessions (gzip JSON Lines): recorder, list, search, retention |
 | `internal/agentsetup` | Claude Code hook (status line, settings merge) and the CLAUDE.md/AGENTS.md snippet |

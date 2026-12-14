@@ -52,3 +52,18 @@ doctor:
 		t.Errorf("HistoryDir = %s", HistoryDir())
 	}
 }
+
+func TestAgentConfig(t *testing.T) {
+	var a AgentConfig
+	if !a.PanelEnabled() || a.ScreenshotMode() != "ask" {
+		t.Errorf("defaults: panel %v, screenshots %q", a.PanelEnabled(), a.ScreenshotMode())
+	}
+	off := false
+	a = AgentConfig{Panel: &off, Screenshots: "Never"}
+	if a.PanelEnabled() || a.ScreenshotMode() != "never" {
+		t.Errorf("off: panel %v, screenshots %q", a.PanelEnabled(), a.ScreenshotMode())
+	}
+	if (AgentConfig{Screenshots: "always"}).ScreenshotMode() != "always" || (AgentConfig{Screenshots: "bogus"}).ScreenshotMode() != "ask" {
+		t.Error("screenshot modes")
+	}
+}

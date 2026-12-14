@@ -10,7 +10,7 @@ import (
 func resetCmd() *cobra.Command {
 	return &cobra.Command{
 		Use:   "reset",
-		Short: "Clear captured requests, console entries, WebSocket frames, user actions, screenshots and backend data (the browser stays open)",
+		Short: "Clear captured requests, console entries, WebSocket frames, user actions, screenshots, moments and backend data (the browser stays open)",
 		Long: "Clear everything Devpeek has captured so far, for a clean start before reproducing a bug.\n" +
 			"Tabs and the browser stay as they are. Saved snapshots are not affected.",
 		Args: cobra.NoArgs,

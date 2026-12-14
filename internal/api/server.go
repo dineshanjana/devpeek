@@ -22,6 +22,7 @@ import (
 	"github.com/dineshanjana/devpeek/internal/endpoints"
 	"github.com/dineshanjana/devpeek/internal/har"
 	"github.com/dineshanjana/devpeek/internal/model"
+	"github.com/dineshanjana/devpeek/internal/moment"
 	"github.com/dineshanjana/devpeek/internal/nextjs"
 	"github.com/dineshanjana/devpeek/internal/redact"
 	"github.com/dineshanjana/devpeek/internal/sourcemap"
@@ -54,8 +55,12 @@ type Server struct {
 	OTLPAddr string
 	// HistorySession is the history session being recorded ("" = off).
 	HistorySession string
-	Shutdown       func()
-	Log            *slog.Logger
+	// Moments holds Agent Mode moments (nil = off); CapsuleDir is where the
+	// panel saves bug reports.
+	Moments    *moment.Store
+	CapsuleDir string
+	Shutdown   func()
+	Log        *slog.Logger
 }
 
 // Handler returns the HTTP handler with security middleware applied.
@@ -88,6 +93,11 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("POST /v1/capsule", s.capsule)
 	mux.HandleFunc("GET /v1/actions", s.actionsList)
 	mux.HandleFunc("POST /v1/screenshot", s.screenshot)
+	mux.HandleFunc("POST /v1/moments", s.createMoment)
+	mux.HandleFunc("GET /v1/moments", s.listMoments)
+	mux.HandleFunc("GET /v1/moments/{id}", s.getMoment)
+	mux.HandleFunc("GET /v1/moments/{id}/screenshot", s.momentScreenshot)
+	mux.HandleFunc("POST /v1/moments/{id}/delivered", s.momentDelivered)
 	return s.secure(mux)
 }
 
@@ -1249,7 +1259,11 @@ func (s *Server) reset(w http.ResponseWriter, r *http.Request) {
 	if s.backendEnabled() {
 		s.Backend.Reset()
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"status": "cleared", "requests_removed": before.Requests, "console_removed": before.Console})
+	moments := 0
+	if s.momentsEnabled() {
+		moments = s.Moments.Reset()
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"status": "cleared", "requests_removed": before.Requests, "console_removed": before.Console, "moments_removed": moments})
 }
 
 func (s *Server) shutdown(w http.ResponseWriter, r *http.Request) {
