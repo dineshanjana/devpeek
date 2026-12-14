@@ -31,7 +31,7 @@ var panelScript string
 // implements it; the capture manager only relays.
 type PanelHandler interface {
 	// PanelOpen returns the preview for the composer: what would be attached.
-	PanelOpen(ctx context.Context, tabID string, el *moment.Element) (any, error)
+	PanelOpen(ctx context.Context, tabID string, att *moment.Attach) (any, error)
 	// PanelSend builds a moment and delivers it.
 	PanelSend(ctx context.Context, tabID string, in PanelSend) (any, error)
 	// ResolveElement fills in source locations (source maps, project paths).
@@ -39,16 +39,17 @@ type PanelHandler interface {
 	// PanelAgent handles the chat with the user's coding agent: op is
 	// state, send, stop, new, answer, setAgent or setProject. el is the
 	// element the user pointed at, if any.
-	PanelAgent(ctx context.Context, tabID, op string, args json.RawMessage, el *moment.Element) (any, error)
+	PanelAgent(ctx context.Context, tabID, op string, args json.RawMessage, att *moment.Attach) (any, error)
 }
 
 // PanelSend is what the user sent from the panel.
 type PanelSend struct {
-	Note       string          `json:"note"`
-	Dest       string          `json:"dest"`
-	Screenshot bool            `json:"screenshot"`
-	Exclude    []string        `json:"exclude"`
-	Element    *moment.Element `json:"-"`
+	Note       string         `json:"note"`
+	Dest       string         `json:"dest"`
+	Screenshot bool           `json:"screenshot"`
+	Exclude    []string       `json:"exclude"`
+	Sizes      bool           `json:"sizes"` // phone, tablet and desktop screenshots
+	Attach     *moment.Attach `json:"-"`
 }
 
 type panelCallMsg struct {
@@ -63,7 +64,11 @@ type panelState struct {
 	failures map[string]failCount       // tab -> problems since the panel was last opened
 	counted  map[uint64]bool            // failed request IDs already counted (a request emits several events)
 	domOn    map[string]bool            // session -> DOM and Overlay enabled
+	drawing  map[string]*moment.Drawing // tab -> screenshot the user drew on
+	rec      map[string]*recState       // tab -> "watch me" recording
+	sizing   map[string]bool            // session -> screen-size screenshots in progress
 	limiter  actionLimiter
+	ctx      context.Context // the manager's run context, for recording timers
 }
 
 // panelOn reports whether pages get the panel: only in the browser Devpeek
@@ -160,8 +165,11 @@ func (m *Manager) panelCalled(ctx context.Context, sessionID string, contextID i
 		return
 	}
 	timeout := 20 * time.Second
-	if msg.Op == "send" {
+	switch msg.Op {
+	case "send", "agent.send":
 		timeout = 85 * time.Second
+	case "draw", "record.start", "record.stop":
+		timeout = 30 * time.Second
 	}
 	c, cancel := context.WithTimeout(ctx, timeout)
 	defer cancel()
@@ -181,9 +189,8 @@ func (m *Manager) panelOp(ctx context.Context, sessionID, tab string, msg panelC
 	case "open":
 		m.panel.mu.Lock()
 		delete(m.panel.failures, tab)
-		el := m.panel.picked[tab]
 		m.panel.mu.Unlock()
-		return h.PanelOpen(ctx, tab, el)
+		return h.PanelOpen(ctx, tab, m.attachments(tab))
 	case "pick":
 		return true, m.startPick(ctx, sessionID)
 	case "cancelPick":
@@ -194,41 +201,60 @@ func (m *Manager) panelOp(ctx context.Context, sessionID, tab string, msg panelC
 		delete(m.panel.picked, tab)
 		m.panel.mu.Unlock()
 		return true, nil
+	case "draw":
+		return m.draw(ctx, sessionID, tab, msg.Args)
+	case "clearDrawing":
+		m.panel.mu.Lock()
+		delete(m.panel.drawing, tab)
+		m.panel.mu.Unlock()
+		return true, nil
 	case "send":
 		var in PanelSend
 		if len(msg.Args) > 0 && json.Unmarshal(msg.Args, &in) != nil {
 			return nil, errors.New("invalid message")
 		}
-		m.panel.mu.Lock()
-		in.Element = m.panel.picked[tab]
-		m.panel.mu.Unlock()
+		in.Attach = m.attachments(tab)
 		res, err := h.PanelSend(ctx, tab, in)
 		if err == nil {
-			// The next moment starts fresh.
-			m.panel.mu.Lock()
-			if m.panel.picked[tab] == in.Element {
-				delete(m.panel.picked, tab)
-			}
-			m.panel.mu.Unlock()
+			m.sent(tab, in.Attach) // the next moment starts fresh
 		}
 		return res, err
 	}
+	if op, ok := strings.CutPrefix(msg.Op, "record."); ok {
+		return m.recordOp(ctx, sessionID, tab, op, msg.Args)
+	}
 	if op, ok := strings.CutPrefix(msg.Op, "agent."); ok {
-		m.panel.mu.Lock()
-		el := m.panel.picked[tab]
-		m.panel.mu.Unlock()
-		res, err := h.PanelAgent(ctx, tab, op, msg.Args, el)
-		if err == nil && op == "send" && el != nil {
-			// The element went with the message; the next one starts fresh.
-			m.panel.mu.Lock()
-			if m.panel.picked[tab] == el {
-				delete(m.panel.picked, tab)
-			}
-			m.panel.mu.Unlock()
+		att := m.attachments(tab)
+		res, err := h.PanelAgent(ctx, tab, op, msg.Args, att)
+		if err == nil && op == "send" {
+			m.sent(tab, att) // they went with the message
 		}
 		return res, err
 	}
 	return nil, fmt.Errorf("unknown panel operation %q", msg.Op)
+}
+
+// attachments is what the user attached in the tab's panel so far.
+func (m *Manager) attachments(tab string) *moment.Attach {
+	rec := m.finishedRecording(tab)
+	m.panel.mu.Lock()
+	defer m.panel.mu.Unlock()
+	return &moment.Attach{Element: m.panel.picked[tab], Drawing: m.panel.drawing[tab], Recording: rec}
+}
+
+// sent drops the attachments that went with a message.
+func (m *Manager) sent(tab string, att *moment.Attach) {
+	m.panel.mu.Lock()
+	defer m.panel.mu.Unlock()
+	if att.Element != nil && m.panel.picked[tab] == att.Element {
+		delete(m.panel.picked, tab)
+	}
+	if att.Drawing != nil && m.panel.drawing[tab] == att.Drawing {
+		delete(m.panel.drawing, tab)
+	}
+	if r := m.panel.rec[tab]; att.Recording != nil && r != nil && !r.end.IsZero() {
+		delete(m.panel.rec, tab)
+	}
 }
 
 // pushTo evaluates __devpeekPanelRecv(msg) in the panel's world.
@@ -272,18 +298,8 @@ var highlight = map[string]any{
 // startPick turns on Chrome's own element inspector: the page can't fake the
 // picked element, and it works on any element.
 func (m *Manager) startPick(ctx context.Context, sessionID string) error {
-	m.panel.mu.Lock()
-	on := m.panel.domOn[sessionID]
-	m.panel.mu.Unlock()
-	if !on {
-		for _, method := range []string{"DOM.enable", "Overlay.enable"} {
-			if err := m.conn.Send(ctx, sessionID, method, nil, nil); err != nil {
-				return fmt.Errorf("can't start pointing: %w", err)
-			}
-		}
-		m.panel.mu.Lock()
-		m.panel.domOn[sessionID] = true
-		m.panel.mu.Unlock()
+	if err := m.enableDOM(ctx, sessionID); err != nil {
+		return fmt.Errorf("can't start pointing: %w", err)
 	}
 	m.mu.Lock()
 	if s := m.sessions[sessionID]; s != nil {

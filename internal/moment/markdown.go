@@ -35,7 +35,11 @@ func Markdown(m Moment, now time.Time) string {
 	}
 	fmt.Fprintf(&b, "**Page:** %s\n", page)
 	if m.Screenshot != "" {
-		fmt.Fprintf(&b, "**Screenshot:** %s (get_moment returns it as an image)\n", m.Screenshot)
+		with := ""
+		if len(m.Marks) > 0 {
+			with = ", with the user's numbered marks drawn in"
+		}
+		fmt.Fprintf(&b, "**Screenshot:** %s (get_moment returns it as an image%s)\n", m.Screenshot, with)
 	}
 	if m.Capsule != "" {
 		fmt.Fprintf(&b, "**Bug report file:** %s\n", m.Capsule)
@@ -111,6 +115,9 @@ func Markdown(m Moment, now time.Time) string {
 		}
 	}
 
+	markdownMarks(&b, m.Marks)
+	markdownRecording(&b, m.Recording)
+
 	b.WriteString("\n## Requests\n")
 	if len(m.Requests) == 0 {
 		b.WriteString("None in the last 2 minutes.\n")
@@ -146,6 +153,7 @@ func Markdown(m Moment, now time.Time) string {
 			fmt.Fprintf(&b, "- %s %s\n", a.Time.Local().Format("15:04:05"), clip(oneLine(s), 160))
 		}
 	}
+	markdownImages(&b, m)
 	if len(m.Omitted) > 0 {
 		b.WriteString("\nThe user left out: " + strings.Join(m.Omitted, ", ") + ".\n")
 	}

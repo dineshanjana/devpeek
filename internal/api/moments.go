@@ -61,7 +61,9 @@ type momentInput struct {
 	Tab        string
 	Note       string
 	Element    *moment.Element
+	Attach     *moment.Attach // drawing and recording from the panel (Element comes from here too)
 	Screenshot bool
+	Sizes      bool // phone, tablet and desktop screenshots
 	Exclude    []string
 	Source     string
 	Dest       string
@@ -76,6 +78,10 @@ func (s *Server) buildMoment(ctx context.Context, in momentInput) (*moment.Momen
 	if in.Tab == "" && mb != nil {
 		in.Tab = mb.ActiveTab()
 	}
+	if in.Element == nil {
+		in.Element = in.Attach.El()
+	}
+	shotsAllowed := s.Cfg.Agent.ScreenshotMode() != "never"
 	excluded := func(part string) bool { return slices.Contains(in.Exclude, part) }
 	rep := &redact.Report{}
 	m := &moment.Moment{
@@ -85,7 +91,7 @@ func (s *Server) buildMoment(ctx context.Context, in momentInput) (*moment.Momen
 	}
 	for _, part := range in.Exclude {
 		switch part {
-		case "element", "requests", "console", "actions":
+		case "element", "requests", "console", "actions", "drawing", "recording":
 			m.Omitted = append(m.Omitted, part)
 		}
 	}
@@ -132,7 +138,10 @@ func (s *Server) buildMoment(ctx context.Context, in momentInput) (*moment.Momen
 			m.Console = m.Console[n-momentMaxConsole:]
 		}
 	}
-	if !excluded("actions") {
+	rec := in.Attach.Rec()
+	if rec != nil && !excluded("recording") {
+		m.Recording = s.recordedTimeline(m, in.Tab, rec, shotsAllowed, rep)
+	} else if !excluded("actions") {
 		acts := s.St.Actions(now.Add(-10*time.Minute), in.Tab, 0)
 		if n := len(acts); n > momentMaxActions {
 			acts = acts[n-momentMaxActions:]
@@ -145,7 +154,9 @@ func (s *Server) buildMoment(ctx context.Context, in momentInput) (*moment.Momen
 		}
 	}
 	var shot []byte
-	if in.Screenshot && mb != nil {
+	if d := in.Attach.Draw(); d != nil && !excluded("drawing") {
+		shot = s.addDrawing(m, d, shotsAllowed, rep)
+	} else if in.Screenshot && mb != nil {
 		var outline *moment.Rect
 		if in.Element != nil && !excluded("element") {
 			r := in.Element.Rect
@@ -158,6 +169,11 @@ func (s *Server) buildMoment(ctx context.Context, in momentInput) (*moment.Momen
 			s.Log.Debug("moment screenshot", "err", err)
 		} else {
 			shot = b
+		}
+	}
+	if in.Sizes && shotsAllowed {
+		if err := s.addSizes(ctx, m, in.Tab); err != nil {
+			return nil, nil, fmt.Errorf("screen sizes: %w", err)
 		}
 	}
 	m.Redacted = nonNil(rep.Paths())
@@ -425,6 +441,18 @@ type panelPreview struct {
 	ActionsLast  string         `json:"actions_detail"`
 	Screenshots  string         `json:"screenshots"`
 	ScreenshotOn bool           `json:"screenshot_on"`
+	Drawing      *panelDrawing  `json:"drawing,omitempty"`
+	Recording    *panelRec      `json:"recording,omitempty"`
+	Sizes        bool           `json:"sizes"` // screen-size screenshots are available
+}
+
+type panelDrawing struct {
+	Marks int      `json:"marks"`
+	Lines []string `json:"lines"`
+}
+
+type panelRec struct {
+	Line string `json:"line"`
 }
 
 type panelElement struct {
@@ -443,10 +471,19 @@ type panelConsole struct {
 }
 
 // PanelOpen builds the composer preview: what a moment would carry now.
-func (s *Server) PanelOpen(ctx context.Context, tab string, el *moment.Element) (any, error) {
+func (s *Server) PanelOpen(ctx context.Context, tab string, att *moment.Attach) (any, error) {
 	rep := &redact.Report{}
+	el := att.El()
 	p := panelPreview{Failed: []panelRequest{}, Screenshots: s.Cfg.Agent.ScreenshotMode()}
 	p.ScreenshotOn = p.Screenshots == "always" || (p.Screenshots == "ask" && momentShots.Load())
+	_, p.Sizes = s.Browser.(SizeShooter)
+	p.Sizes = p.Sizes && p.Screenshots != "never"
+	if d := att.Draw(); d != nil {
+		p.Drawing = &panelDrawing{Marks: len(d.Marks), Lines: s.markLines(d.Marks, rep)}
+	}
+	if r := att.Rec(); r != nil {
+		p.Recording = &panelRec{Line: recordingLine(s.recSteps(tab, r), int(r.End.Sub(r.Start).Round(time.Second)/time.Second), len(r.Shots), len(r.Notes))}
+	}
 	if t, ok := s.St.Tab(tab); ok {
 		p.URL = s.Redactor.URL(t.URL, "page.url", rep)
 	}
@@ -532,12 +569,12 @@ func (s *Server) PanelSend(ctx context.Context, tab string, in capture.PanelSend
 	}
 	mode := s.Cfg.Agent.ScreenshotMode()
 	shot := in.Screenshot && mode != "never"
-	if dest == moment.ToReport && strings.TrimSpace(in.Note) == "" && in.Element == nil {
+	if dest == moment.ToReport && strings.TrimSpace(in.Note) == "" && in.Attach.El() == nil {
 		in.Note = "Bug report from the Devpeek panel"
 	}
 	m, img, err := s.buildMoment(ctx, momentInput{
-		Tab: tab, Note: in.Note, Element: in.Element, Screenshot: shot && dest == moment.ToTerminal,
-		Exclude: in.Exclude, Source: "panel", Dest: dest,
+		Tab: tab, Note: in.Note, Attach: in.Attach, Screenshot: shot && dest == moment.ToTerminal,
+		Sizes: in.Sizes && dest == moment.ToTerminal, Exclude: in.Exclude, Source: "panel", Dest: dest,
 	})
 	if err != nil {
 		return nil, err
@@ -586,6 +623,23 @@ func (s *Server) momentReport(ctx context.Context, tab string, m *moment.Moment,
 			}
 		}
 		note = strings.TrimSpace(note + "\n\n" + line)
+	}
+	if len(m.Marks) > 0 {
+		note = strings.TrimSpace(note + "\n\nMarks drawn on the page:\n" + strings.Join(s.markLines(m.Marks, &redact.Report{}), "\n"))
+	}
+	if r := m.Recording; r != nil {
+		var steps []string
+		for _, st := range r.Steps {
+			switch st.Kind {
+			case moment.StepAction:
+				steps = append(steps, fmt.Sprintf("%d. [%s] %s", len(steps)+1, offset(st.Time.Sub(r.Start)), st.Text))
+			case moment.StepNote:
+				steps = append(steps, fmt.Sprintf("   [%s] note: %s", offset(st.Time.Sub(r.Start)), st.Text))
+			}
+		}
+		if len(steps) > 0 {
+			note = strings.TrimSpace(note + "\n\nSteps to reproduce (recorded):\n" + strings.Join(steps, "\n"))
+		}
 	}
 	title := strings.Fields(m.Note)
 	t := strings.Join(title, " ")
@@ -696,6 +750,26 @@ func (s *Server) momentScreenshot(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	b, err := s.Moments.Screenshot(r.PathValue("id"))
+	if err != nil {
+		writeErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	w.Header().Set("Content-Type", "image/jpeg")
+	w.Header().Set("Cache-Control", "no-store")
+	_, _ = w.Write(b)
+}
+
+func (s *Server) momentImage(w http.ResponseWriter, r *http.Request) {
+	if !s.momentsEnabled() {
+		writeErr(w, http.StatusNotFound, "no moments")
+		return
+	}
+	n, err := strconv.Atoi(r.PathValue("n"))
+	if err != nil {
+		writeErr(w, http.StatusBadRequest, "invalid image number")
+		return
+	}
+	b, _, err := s.Moments.Image(r.PathValue("id"), n)
 	if err != nil {
 		writeErr(w, http.StatusNotFound, err.Error())
 		return

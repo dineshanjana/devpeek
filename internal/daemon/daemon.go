@@ -446,6 +446,15 @@ func (c *controller) MomentScreenshot(ctx context.Context, tab string, outline *
 	return mgr.MomentScreenshot(ctx, tab, outline)
 }
 
+// ScreenSizes takes phone, tablet and desktop screenshots of a tab.
+func (c *controller) ScreenSizes(ctx context.Context, tab string) ([]moment.Image, error) {
+	mgr := c.manager()
+	if mgr == nil {
+		return nil, errors.New("browser not connected")
+	}
+	return mgr.ScreenSizes(ctx, tab)
+}
+
 func (c *controller) ElementBySelector(ctx context.Context, tab, css string) (*moment.Element, error) {
 	mgr := c.manager()
 	if mgr == nil {

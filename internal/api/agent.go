@@ -15,7 +15,7 @@ import (
 )
 
 // PanelAgent handles the panel's chat with the user's coding agent.
-func (s *Server) PanelAgent(ctx context.Context, tab, op string, args json.RawMessage, el *moment.Element) (any, error) {
+func (s *Server) PanelAgent(ctx context.Context, tab, op string, args json.RawMessage, att *moment.Attach) (any, error) {
 	if s.Agent == nil {
 		return nil, errors.New("chatting with an agent from the panel is turned off (agent.chat in the config)")
 	}
@@ -99,21 +99,32 @@ func (s *Server) PanelAgent(ctx context.Context, tab, op string, args json.RawMe
 			Text       string   `json:"text"`
 			Context    bool     `json:"context"` // attach the page context (first message)
 			Screenshot bool     `json:"screenshot"`
+			Sizes      bool     `json:"sizes"`
 			Exclude    []string `json:"exclude"`
 		}
 		if err := decode(&in); err != nil {
 			return nil, err
 		}
-		return s.agentSend(ctx, tab, host, in.Text, in.Context, in.Screenshot, in.Exclude, el)
+		return s.agentSend(ctx, tab, host, agentInput{Text: in.Text, Context: in.Context, Screenshot: in.Screenshot, Sizes: in.Sizes, Exclude: in.Exclude}, att)
 	}
 	return nil, fmt.Errorf("unknown agent operation %q", op)
 }
 
+type agentInput struct {
+	Text       string
+	Context    bool // attach the page context (first message)
+	Screenshot bool
+	Sizes      bool
+	Exclude    []string
+}
+
 // agentSend sends the user's message to the agent, with a moment attached
-// when it's the first message or the user pointed at something.
-func (s *Server) agentSend(ctx context.Context, tab, host, text string, withContext, screenshot bool, exclude []string, el *moment.Element) (any, error) {
-	text = strings.TrimSpace(text)
-	if text == "" && el == nil {
+// when it's the first message or the user attached something.
+func (s *Server) agentSend(ctx context.Context, tab, host string, in agentInput, att *moment.Attach) (any, error) {
+	text := strings.TrimSpace(in.Text)
+	el := att.El()
+	attached := el != nil || att.Draw() != nil || att.Rec() != nil
+	if text == "" && !attached {
 		return nil, errors.New("write a message first")
 	}
 	if len([]rune(text)) > 4000 {
@@ -123,10 +134,10 @@ func (s *Server) agentSend(ctx context.Context, tab, host, text string, withCont
 	if t, ok := s.St.Tab(tab); ok {
 		msg.Origin = originOf(t.URL)
 	}
-	shot := screenshot && s.Cfg.Agent.ScreenshotMode() != "never"
-	if (withContext || el != nil || shot) && s.momentsEnabled() {
+	shot := in.Screenshot && s.Cfg.Agent.ScreenshotMode() != "never"
+	if (in.Context || attached || shot || in.Sizes) && s.momentsEnabled() {
 		m, img, err := s.buildMoment(ctx, momentInput{
-			Tab: tab, Note: text, Element: el, Screenshot: shot, Exclude: exclude, Source: "panel", Dest: moment.ToPanel,
+			Tab: tab, Note: text, Attach: att, Screenshot: shot, Sizes: in.Sizes, Exclude: in.Exclude, Source: "panel", Dest: moment.ToPanel,
 		})
 		if err != nil {
 			return nil, err
@@ -139,13 +150,18 @@ func (s *Server) agentSend(ctx context.Context, tab, host, text string, withCont
 		}
 		body := text
 		if body == "" {
-			body = "Look at the element I pointed at."
+			body = "Look at what I " + attachedWhat(m) + "."
 		}
 		msg.Text = body + "\n\n" + moment.Markdown(*m, time.Now())
 		msg.Image = m.Screenshot
+		for _, im := range m.Images {
+			if im.File != "" {
+				msg.Images = append(msg.Images, im.File)
+			}
+		}
 		msg.Attach = s.momentLabels(m)
 		if msg.Display == "" {
-			msg.Display = "(pointed at an element)"
+			msg.Display = "(" + attachedWhat(m) + ")"
 		}
 	}
 	id, err := s.Agent.Send(ctx, msg)
@@ -155,11 +171,51 @@ func (s *Server) agentSend(ctx context.Context, tab, host, text string, withCont
 	return map[string]any{"chat": id}, nil
 }
 
+// attachedWhat is "pointed at", "drew", "recorded" or a mix, for a message
+// without text.
+func attachedWhat(m *moment.Moment) string {
+	var parts []string
+	if m.Element != nil {
+		parts = append(parts, "pointed at")
+	}
+	if len(m.Marks) > 0 {
+		parts = append(parts, "drew on the page")
+	}
+	if m.Recording != nil {
+		parts = append(parts, "recorded")
+	}
+	if len(parts) == 0 {
+		return "attached"
+	}
+	return strings.Join(parts, " and ")
+}
+
 // momentLabels lists what a moment carries, for the user's chat bubble.
 func (s *Server) momentLabels(m *moment.Moment) []string {
 	var out []string
-	if m.Screenshot != "" {
+	switch {
+	case m.Screenshot != "" && len(m.Marks) > 0:
+		out = append(out, fmt.Sprintf("drawing · %d %s", len(m.Marks), plural2(len(m.Marks), "mark", "marks")))
+	case m.Screenshot != "":
 		out = append(out, "screenshot")
+	}
+	if r := m.Recording; r != nil {
+		steps := 0
+		for _, st := range r.Steps {
+			if st.Kind == moment.StepAction {
+				steps++
+			}
+		}
+		out = append(out, fmt.Sprintf("recording · %d %s · %s", steps, plural2(steps, "step", "steps"), offset(r.End.Sub(r.Start))))
+	}
+	sizes := 0
+	for _, im := range m.Images {
+		if im.Kind == moment.ImageSize {
+			sizes++
+		}
+	}
+	if sizes > 0 {
+		out = append(out, "phone, tablet, desktop")
 	}
 	if e := m.Element; e != nil {
 		l := "<" + e.Tag + ">"
@@ -188,6 +244,8 @@ func (s *Server) momentLabels(m *moment.Moment) []string {
 	}
 	return out
 }
+
+func plural2(n int, one, many string) string { return pluralWord(n, one, many) }
 
 func plural(n int) string {
 	if n == 1 {

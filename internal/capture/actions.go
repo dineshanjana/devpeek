@@ -188,6 +188,9 @@ func (m *Manager) bindingCalled(sessionID string, raw json.RawMessage) {
 		return
 	}
 	m.st.AddAction(a)
+	if a.By != "agent" {
+		m.recStep(a.TabID)
+	}
 }
 
 // actionTime uses the page's own event time when it is plausible: it uses
@@ -225,6 +228,9 @@ func (m *Manager) navigated(tabID, rawURL string) {
 		a.By = "agent"
 	}
 	m.st.AddAction(a)
+	if a.By != "agent" {
+		m.recStep(tabID)
+	}
 }
 
 // actionsEnabled reports whether the page script is injected.

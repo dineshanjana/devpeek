@@ -84,10 +84,20 @@ type BrowserResponse struct {
 	Page     *capture.BrowserPage `json:"page,omitempty"`
 	Shot     string               `json:"shot,omitempty"`  // screenshot ID (show_result before/after)
 	Image    []byte               `json:"image,omitempty"` // JPEG
+	Sized    []SizedImage         `json:"sized,omitempty"` // screen-size screenshots
 	Steps    []capture.ReplayStep `json:"steps,omitempty"`
 	Failed   []string             `json:"failed,omitempty"` // requests that failed meanwhile
 	Logs     []string             `json:"logs,omitempty"`
 	Redacted []string             `json:"redacted,omitempty"`
+}
+
+// SizedImage is a screenshot at one screen size.
+type SizedImage struct {
+	Label string `json:"label"`
+	W     int    `json:"w"`
+	H     int    `json:"h"`
+	Shot  string `json:"shot"` // screenshot ID (show_result)
+	Image []byte `json:"image"`
 }
 
 type browserCall struct {
@@ -150,6 +160,21 @@ func (s *Server) browser(ctx context.Context, op string, req BrowserRequest) (*B
 		}
 		id := s.shots().add(img)
 		return &BrowserResponse{Message: "Screenshot " + id + " (the Devpeek panel is hidden, password fields are covered).", Shot: id, Image: img}, nil
+	case "sizes":
+		ss, ok := bc.ops.(SizeShooter)
+		if !ok {
+			return nil, failf(http.StatusNotImplemented, "screen-size screenshots aren't available with this browser")
+		}
+		s.banner(ctx, bc, "Taking phone, tablet and desktop screenshots", nil)
+		imgs, err := ss.ScreenSizes(ctx, bc.tab)
+		if err != nil {
+			return nil, err
+		}
+		out := &BrowserResponse{Message: "Screenshots of the page at phone, tablet and desktop sizes, in that order. The page was resized for each, then put back to the window's size."}
+		for _, im := range imgs {
+			out.Sized = append(out.Sized, SizedImage{Label: im.Label, W: im.W, H: im.H, Shot: s.shots().add(im.Data), Image: im.Data})
+		}
+		return out, nil
 	case "wait-reload":
 		return s.browserWaitReload(ctx, bc)
 	case "click", "type", "select", "press", "navigate", "replay":

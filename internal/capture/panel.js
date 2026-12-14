@@ -90,6 +90,14 @@
     camera: () => icon([["rect", { x: "3", y: "6", width: "18", height: "14", rx: "3" }], ["path", { d: "M8.5 6l1.5-2.5h4L15.5 6" }],
       ["circle", { cx: "12", cy: "13", r: "3.5" }]], "2"),
     folder: () => icon([["path", { d: "M3 7a2 2 0 0 1 2-2h4l2 2.5h8a2 2 0 0 1 2 2V18a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" }]], "2"),
+    pen: () => icon([["path", { d: "M4 20l4.5-1 10-10a2.1 2.1 0 0 0-3-3l-10 10z" }], ["path", { d: "M13.5 7.5l3 3" }]], "2"),
+    rec: () => icon([["circle", { cx: "12", cy: "12", r: "8.5" }], ["circle", { cx: "12", cy: "12", r: "3.5", fill: "currentColor" }]], "2"),
+    sizes: () => icon([["rect", { x: "2.5", y: "5", width: "13", height: "10", rx: "1.5" }], ["rect", { x: "17.5", y: "8", width: "4", height: "11", rx: "1" }], ["path", { d: "M6 19h6" }]], "2"),
+    arrow: () => icon([["path", { d: "M5 19L19 5M10 5h9v9" }]], "2"),
+    box: () => icon([["rect", { x: "4", y: "5", width: "16", height: "14", rx: "1.5" }]], "2"),
+    undo: () => icon([["path", { d: "M9 14L4 9l5-5" }], ["path", { d: "M4 9h10.5a5.5 5.5 0 0 1 0 11H11" }]], "2"),
+    bolt: () => icon([["path", { d: "M13 2.5L5 13.5h6l-1 8 8-11h-6z" }]], "1.9"),
+    note: () => icon([["path", { d: "M5 4h14v11l-5 5H5z" }], ["path", { d: "M14 20v-5h5" }]], "2"),
   };
   const mark = () => h("span", { class: "mk" }, ICONS.spark());
 
@@ -104,11 +112,16 @@ svg { display: block; }
 .mk { width: 26px; height: 26px; border-radius: 8px; background: #0f1115; color: #fff; display: grid; place-items: center; flex: none; }
 .mk svg { width: 15px; height: 15px; }
 /* launcher: a pill at the bottom of the page */
-.launcher { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); height: 42px; padding: 0 15px 0 7px; display: flex;
+.dock { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); display: flex; gap: 8px; align-items: center; }
+.launcher { position: relative; height: 42px; padding: 0 15px 0 7px; display: flex;
   align-items: center; gap: 9px; background: #fff; border: 1px solid var(--line); border-radius: 999px; cursor: pointer; pointer-events: auto;
   box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 12px 32px -10px rgba(15,17,21,.28); font: 500 13px/1 system-ui, sans-serif; color: var(--fg);
   transition: transform .15s ease, box-shadow .15s ease; }
-.launcher:hover { transform: translateX(-50%) translateY(-1px); box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 16px 36px -10px rgba(15,17,21,.36); }
+.launcher:hover, .fix:hover { transform: translateY(-1px); box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 16px 36px -10px rgba(15,17,21,.36); }
+.fix { height: 42px; padding: 0 15px 0 12px; display: flex; align-items: center; gap: 7px; background: #fff; color: #c42b30; border: 1px solid #f3c9cb;
+  border-radius: 999px; cursor: pointer; pointer-events: auto; font: 600 13px/1 system-ui, sans-serif; white-space: nowrap;
+  box-shadow: 0 1px 2px rgba(0,0,0,.05), 0 12px 32px -10px rgba(15,17,21,.28); transition: transform .15s ease, box-shadow .15s ease; }
+.fix svg { width: 15px; height: 15px; }
 .launcher .mk { width: 28px; height: 28px; border-radius: 50%; }
 .badge { position: absolute; top: -6px; right: -6px; min-width: 19px; height: 19px; padding: 0 5px; border-radius: 10px; background: #e5484d;
   color: #fff; font: 700 10.5px/15px system-ui, sans-serif; text-align: center; border: 2px solid #fff; }
@@ -116,7 +129,7 @@ svg { display: block; }
   color: #fff; border-radius: 10px; padding: 7px 11px; font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
   display: none; pointer-events: none; box-shadow: 0 10px 30px -10px rgba(0,0,0,.4); }
 .tip .bad { color: #ff9b9b; }
-.launcher:hover + .tip { display: block; }
+.dock:hover + .tip { display: block; }
 /* the panel: a floating card */
 .panel { position: fixed; top: 14px; right: 14px; bottom: 14px; width: 404px; max-width: calc(100vw - 28px); background: #fff;
   border: 1px solid var(--line); border-radius: 20px; display: flex; flex-direction: column; overflow: hidden; pointer-events: auto;
@@ -139,9 +152,10 @@ svg { display: block; }
 .chip { display: flex; gap: 10px; align-items: flex-start; background: var(--soft); border: 1px solid var(--soft-line); border-radius: 12px; padding: 9px 10px; }
 .chip.off { opacity: .5; }
 .chip .ic { width: 18px; text-align: center; flex: none; color: var(--fg2); }
+.chip .ic svg { width: 14px; height: 14px; margin: 3px auto 0; }
 .chip .main { flex: 1; min-width: 0; }
 .chip .l1 { font-weight: 600; overflow-wrap: anywhere; white-space: pre-wrap; }
-.chip .l2 { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; }
+.chip .l2 { color: var(--muted); font-size: 11.5px; overflow-wrap: anywhere; white-space: pre-wrap; }
 .chip .rm { flex: none; cursor: pointer; color: var(--muted); background: none; border: none; font-size: 13px; padding: 0 3px; border-radius: 6px; }
 .chip .rm:hover { color: var(--fg); background: #eef0f2; }
 .mono { font-family: ui-monospace, "Cascadia Code", "SF Mono", Consolas, monospace; font-size: 11.5px; }
@@ -151,6 +165,7 @@ svg { display: block; }
 .btn:hover { background: #f7f8f9; }
 .btn.small { padding: 5px 10px; font-size: 12px; border-radius: 999px; }
 .btn.small.on { background: #0f1115; color: #fff; border-color: #0f1115; }
+.btn.small.icon { padding: 5px 7px; }
 .btn.primary { background: #0f1115; color: #fff; border-color: #0f1115; }
 .btn.primary:hover { background: #2a2d33; }
 .btn.danger { background: #fff; border-color: #f6d0d0; color: var(--bad); }
@@ -266,6 +281,35 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
 .res figure.big { grid-column: 1 / -1; cursor: zoom-out; }
 .res img { width: 100%; border: 1px solid var(--line); border-radius: 8px; background: var(--soft); min-height: 40px; }
 .res figcaption { font-size: 11px; color: var(--muted); }
+/* drawing on the page */
+.drawlayer { position: fixed; inset: 0; pointer-events: auto; cursor: crosshair; background: rgba(15,17,21,.035); touch-action: none; }
+.drawlayer svg { position: absolute; left: 0; top: 0; width: 100%; height: 100%; overflow: visible; }
+.drawbar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); background: #fff; color: var(--fg); border: 1px solid var(--line);
+  border-radius: 14px; padding: 6px; display: flex; gap: 4px; align-items: center; box-shadow: 0 12px 30px -10px rgba(15,17,21,.3);
+  pointer-events: auto; font: 12.5px system-ui, sans-serif; white-space: nowrap; max-width: calc(100vw - 24px); }
+.drawbar .hint { color: var(--muted); padding: 0 8px 0 6px; overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.drawbar .sep { width: 1px; height: 22px; background: var(--line); margin: 0 3px; flex: none; }
+.tbtn { height: 30px; min-width: 30px; padding: 0 9px; border-radius: 9px; border: none; background: transparent; color: var(--fg2);
+  display: inline-flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer; font: 500 12.5px system-ui, sans-serif; flex: none; }
+.tbtn:hover { background: #f4f5f7; color: var(--fg); }
+.tbtn.on { background: #0f1115; color: #fff; }
+.tbtn.primary { background: #0f1115; color: #fff; padding: 0 13px; }
+.tbtn.primary:hover { background: #2a2d33; }
+.tbtn svg { width: 14px; height: 14px; }
+.tbtn:disabled { opacity: .4; cursor: default; }
+/* "watch me" recording */
+.recbar { position: fixed; top: 14px; left: 50%; transform: translateX(-50%); background: #fff; color: var(--fg); border: 1px solid var(--line);
+  border-radius: 16px; padding: 6px 6px 6px 14px; display: flex; flex-direction: column; gap: 6px; box-shadow: 0 12px 30px -10px rgba(15,17,21,.3);
+  pointer-events: auto; font: 12.5px system-ui, sans-serif; max-width: calc(100vw - 24px); }
+.recbar .line { display: flex; gap: 8px; align-items: center; white-space: nowrap; }
+.recbar .dot { width: 9px; height: 9px; border-radius: 50%; background: #e5484d; flex: none; animation: dp-rec 1.2s ease-in-out infinite; }
+@keyframes dp-rec { 50% { opacity: .3; } }
+.recbar .t { font-variant-numeric: tabular-nums; color: var(--fg2); }
+.recbar .n { color: var(--muted); margin-right: 4px; }
+.recbar .noterow { display: flex; gap: 6px; padding-right: 2px; }
+.recbar input { flex: 1; min-width: 240px; border: 1px solid var(--line); border-radius: 9px; padding: 6px 9px; font: 12.5px system-ui, sans-serif;
+  outline: none; color: var(--fg); background: #fff; }
+.recbar input:focus { border-color: #c9ccd3; }
 .hidden { display: none !important; }
 `;
 
@@ -305,7 +349,11 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
     agentError: "",     // why chatting isn't available
     view: "compose",    // compose | chat
     chatText: "", chatShot: false, editingProject: false,
+    sizes: false, chatSizes: false, // phone, tablet and desktop screenshots
+    drawing: false, drawSending: false, tool: "arrow", marks: [], cur: null,
+    recording: null,    // { startAt, steps } while "watch me" records
   };
+  const covered = () => state.picking || state.drawing || state.drawSending || !!state.recording;
   const chat = () => state.agent && state.agent.chat;
   const curDest = () => {
     if (state.dest === "panel" && !canChat()) return "terminal";
@@ -320,10 +368,14 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
   // ---- launcher ----
   const badge = h("span", { class: "badge hidden" });
   const launcher = h("div", { class: "launcher", title: "", onclick: () => openPanel() }, mark(), "Ask Devpeek", badge);
+  const fixBtn = h("button", { class: "fix hidden", title: "Ask your agent to find and fix what failed", onclick: () => fixIt() }, ICONS.bolt(), "Fix with agent");
+  const dock = h("div", { class: "dock" }, launcher, fixBtn);
   const tip = h("div", { class: "tip" }, "Devpeek: ask your agent about this page");
   const renderLauncher = () => {
-    launcher.classList.toggle("hidden", state.open || state.hiddenLauncher || state.picking);
-    tip.classList.toggle("hidden", state.open || state.hiddenLauncher || state.picking);
+    const off = state.open || state.hiddenLauncher || covered();
+    dock.classList.toggle("hidden", off);
+    tip.classList.toggle("hidden", off);
+    fixBtn.classList.toggle("hidden", !state.failures);
     badge.classList.toggle("hidden", !state.failures);
     badge.textContent = state.failures > 99 ? "99+" : String(state.failures);
     clear(tip);
@@ -331,7 +383,7 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
       const parts = [];
       if (state.failedRequests) parts.push(state.failedRequests + (state.failedRequests === 1 ? " failed request" : " failed requests"));
       if (state.pageErrors) parts.push(state.pageErrors + (state.pageErrors === 1 ? " page error" : " page errors"));
-      tip.append(h("b", { class: "bad" }, parts.join(", ")), " · latest: " + state.lastFailure + " · click to ask your agent");
+      tip.append(h("b", { class: "bad" }, parts.join(", ")), " · latest: " + state.lastFailure);
     } else {
       tip.append("Devpeek: ask your agent about this page");
     }
@@ -369,7 +421,142 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
       setTimeout(() => who.remove(), 1600);
     }
   };
-  root.append(launcher, tip, pickbar, panel, ctlbar, mask);
+  // ---- drawing on the page ----
+  // Marks are drawn over the live page; Devpeek then takes the screenshot and
+  // draws the same marks into it, and names the element under each one.
+  const RED = "#e5484d";
+  const MAX_MARKS = 12;
+  const svgEl = (tag, attrs) => {
+    const e = document.createElementNS(SVG, tag);
+    for (const [k, v] of Object.entries(attrs)) e.setAttribute(k, String(v));
+    return e;
+  };
+  const drawSvg = document.createElementNS(SVG, "svg");
+  const drawLayer = h("div", { class: "drawlayer hidden" });
+  drawLayer.append(drawSvg);
+  const drawbar = h("div", { class: "drawbar hidden" });
+  // The arrow head, as Devpeek draws it into the screenshot.
+  const arrowGeom = (a, b) => {
+    const l = Math.hypot(b.x - a.x, b.y - a.y);
+    if (l < 1) return { base: a, tri: [a, a, a] };
+    const ux = (b.x - a.x) / l, uy = (b.y - a.y) / l;
+    let hl = 16, hw = 8;
+    if (hl > l * 0.6) { hl = l * 0.6; hw = l * 0.3; }
+    const base = { x: b.x - ux * hl, y: b.y - uy * hl };
+    return { base, tri: [b, { x: base.x - uy * hw, y: base.y + ux * hw }, { x: base.x + uy * hw, y: base.y - ux * hw }] };
+  };
+  const labelPoint = (m) => {
+    let p = m.points[0];
+    if (m.kind === "box") { const c = m.points[m.points.length - 1]; p = { x: Math.min(p.x, c.x), y: Math.min(p.y, c.y) }; }
+    return { x: Math.max(12, Math.min(innerWidth - 12, p.x - 4)), y: Math.max(12, Math.min(innerHeight - 12, p.y - 4)) };
+  };
+  const paintMarks = () => {
+    while (drawSvg.firstChild) drawSvg.firstChild.remove();
+    const all = state.marks.concat(state.cur ? [state.cur] : []);
+    all.forEach((m, i) => {
+      const p = m.points;
+      for (const [stroke, w] of [["#fff", 6], [RED, 3]]) {
+        const st = { fill: "none", stroke, "stroke-width": w, "stroke-linecap": "round", "stroke-linejoin": "round" };
+        if (m.kind === "arrow") {
+          const g = arrowGeom(p[0], p[p.length - 1]);
+          drawSvg.append(svgEl("line", { ...st, x1: p[0].x, y1: p[0].y, x2: g.base.x, y2: g.base.y }),
+            svgEl("polygon", { ...st, "stroke-width": w / 2, fill: stroke, points: g.tri.map((q) => q.x + "," + q.y).join(" ") }));
+        } else if (m.kind === "box") {
+          const a = p[0], c = p[p.length - 1];
+          drawSvg.append(svgEl("rect", { ...st, x: Math.min(a.x, c.x), y: Math.min(a.y, c.y), width: Math.abs(c.x - a.x), height: Math.abs(c.y - a.y) }));
+        } else {
+          drawSvg.append(svgEl("polyline", { ...st, points: p.map((q) => q.x + "," + q.y).join(" ") }));
+        }
+      }
+      const at = labelPoint(m);
+      drawSvg.append(svgEl("circle", { cx: at.x, cy: at.y, r: 11, fill: "#fff" }), svgEl("circle", { cx: at.x, cy: at.y, r: 9.5, fill: RED }));
+      const t = svgEl("text", { x: at.x, y: at.y + 4, "text-anchor": "middle", fill: "#fff", "font-size": 11.5, "font-weight": 700, "font-family": "system-ui, sans-serif" });
+      t.textContent = String(i + 1);
+      drawSvg.append(t);
+    });
+  };
+  const tbtn = (label, ico, title, on, cls) => h("button", { class: "tbtn" + (cls ? " " + cls : ""), title, "aria-label": title, onclick: on }, ico, label);
+  const renderDrawbar = () => {
+    clear(drawbar);
+    const tool = (id, ico, label) => {
+      const b = tbtn(label, ico, label, () => { state.tool = id; renderDrawbar(); }, state.tool === id ? "on" : "");
+      return b;
+    };
+    const n = state.marks.length;
+    const undo = tbtn("", ICONS.undo(), "Undo (Ctrl+Z)", () => { state.marks.pop(); paintMarks(); renderDrawbar(); });
+    undo.disabled = !n;
+    const done = tbtn("Done", null, "Attach the drawing", () => finishDraw(), "primary");
+    done.disabled = !n;
+    drawbar.append(tool("arrow", ICONS.arrow(), "Arrow"), tool("box", ICONS.box(), "Box"), tool("pen", ICONS.pen(), "Pen"),
+      h("span", { class: "sep" }), undo,
+      h("span", { class: "hint" }, n ? n + (n === 1 ? " mark" : " marks") + (n >= MAX_MARKS ? " (most)" : "") : "Draw on the page · Esc to cancel"),
+      h("span", { class: "sep" }), tbtn("Cancel", null, "Cancel drawing", () => cancelDraw(), "ghost"), done);
+  };
+  let drag = 0;
+  drawLayer.addEventListener("pointerdown", (e) => {
+    if (!e.isTrusted || e.button !== 0 || state.marks.length >= MAX_MARKS) return;
+    e.preventDefault();
+    drag = e.pointerId;
+    try { drawLayer.setPointerCapture(e.pointerId); } catch (err) {}
+    const p = { x: e.clientX, y: e.clientY };
+    state.cur = { kind: state.tool, points: state.tool === "pen" ? [p] : [p, p] };
+    paintMarks();
+  });
+  drawLayer.addEventListener("pointermove", (e) => {
+    if (!e.isTrusted || !state.cur || e.pointerId !== drag) return;
+    const p = { x: e.clientX, y: e.clientY };
+    const pts = state.cur.points;
+    if (state.cur.kind === "pen") {
+      const last = pts[pts.length - 1];
+      if (Math.hypot(p.x - last.x, p.y - last.y) >= 3 && pts.length < 500) pts.push(p);
+    } else {
+      pts[1] = p;
+    }
+    paintMarks();
+  });
+  const endStroke = (e) => {
+    if (!e.isTrusted || !state.cur || e.pointerId !== drag) return;
+    const m = state.cur;
+    state.cur = null;
+    const xs = m.points.map((q) => q.x), ys = m.points.map((q) => q.y);
+    const big = Math.max(Math.max(...xs) - Math.min(...xs), Math.max(...ys) - Math.min(...ys)) >= 8;
+    if (big) state.marks.push(m);
+    paintMarks();
+    renderDrawbar();
+  };
+  drawLayer.addEventListener("pointerup", endStroke);
+  drawLayer.addEventListener("pointercancel", endStroke);
+  // The page must not scroll under the marks.
+  drawLayer.addEventListener("wheel", (e) => e.preventDefault(), { passive: false });
+
+  // ---- "watch me" recording bar ----
+  const recTime = h("span", { class: "t" }, "0:00");
+  const recSteps = h("span", { class: "n" });
+  const noteInput = h("input", { placeholder: "What should happen here? (Enter to add)", maxlength: "500" });
+  const noteRow = h("div", { class: "noterow hidden" }, noteInput,
+    h("button", { class: "btn small", onclick: () => addNote() }, "Add"));
+  const recbar = h("div", { class: "recbar hidden" },
+    h("div", { class: "line" }, h("span", { class: "dot" }), h("b", {}, "Recording"), recTime, recSteps,
+      h("button", { class: "btn small", title: "Add a note at this point", onclick: () => toggleNote() }, ICONS.note(), "Note"),
+      h("button", { class: "btn small primary", title: "Stop and attach the recording", onclick: () => stopRecording() }, "■ Done"),
+      h("button", { class: "btn small ghost", onclick: () => cancelRecording() }, "Cancel")),
+    noteRow);
+  const fmtTime = (ms) => { const sec = Math.max(0, Math.floor(ms / 1000)); return Math.floor(sec / 60) + ":" + String(sec % 60).padStart(2, "0"); };
+  const renderRec = () => {
+    const r = state.recording;
+    recbar.classList.toggle("hidden", !r);
+    if (!r) return;
+    recTime.textContent = fmtTime(Date.now() - r.startAt);
+    recSteps.textContent = "· " + r.steps + (r.steps === 1 ? " step" : " steps") + (r.notes ? " · " + r.notes + (r.notes === 1 ? " note" : " notes") : "");
+  };
+  setInterval(() => { if (state.recording) renderRec(); }, 1000);
+  noteInput.addEventListener("keydown", (e) => {
+    if (!e.isTrusted) return;
+    if (e.key === "Enter") { e.preventDefault(); addNote(); }
+    if (e.key === "Escape") { noteRow.classList.add("hidden"); }
+  });
+
+  root.append(dock, tip, pickbar, panel, ctlbar, drawLayer, drawbar, recbar, mask);
 
   const chip = (key, icon, l1, l2, cls) => {
     const off = key && state.exclude.has(key);
@@ -388,8 +575,11 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
 
   const render = () => {
     renderLauncher();
-    panel.classList.toggle("hidden", !state.open || state.picking);
+    panel.classList.toggle("hidden", !state.open || covered());
     pickbar.classList.toggle("hidden", !state.picking);
+    drawLayer.classList.toggle("hidden", !state.drawing);
+    drawbar.classList.toggle("hidden", !state.drawing);
+    renderRec();
     ui.msgs = null;
     if (!state.open) return;
     clear(panel);
@@ -413,12 +603,20 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
       return;
     }
 
+    const shotsOK = p.screenshots !== "never";
     body.append(h("div", { class: "row" },
-      h("button", { class: "btn", onclick: () => startPick() }, ICONS.target(), p.element ? "Point again" : "Point at an element"),
-      p.element ? h("button", { class: "btn", onclick: () => clearElement() }, "Clear element") : null));
+      h("button", { class: "btn", title: "Click the element that looks wrong", onclick: () => startPick() }, ICONS.target(), p.element ? "Point again" : "Point"),
+      shotsOK ? h("button", { class: "btn", title: "Draw arrows, boxes or freehand marks on the page", onclick: () => startDraw() }, ICONS.pen(), p.drawing ? "Draw again" : "Draw") : null,
+      h("button", { class: "btn", title: "Record the steps that lead to the problem, with notes", onclick: () => startRecording() }, ICONS.rec(), p.recording ? "Record again" : "Watch me"),
+      p.element ? h("button", { class: "btn ghost", onclick: () => clearElement() }, "Clear element") : null));
     if (state.error) body.append(h("div", { class: "err" }, state.error));
     body.append(h("div", { class: "sect" }, "Attached · sent with your message"));
-    if (p.screenshots !== "never") {
+    if (p.drawing) {
+      body.append(h("div", { class: "chip" }, h("span", { class: "ic bad" }, ICONS.pen()),
+        h("div", { class: "main" }, h("div", { class: "l1" }, "Screenshot with your drawing · " + p.drawing.marks + (p.drawing.marks === 1 ? " mark" : " marks")),
+          h("div", { class: "l2" }, (p.drawing.lines || []).join("\n"))),
+        h("button", { class: "rm", title: "Remove the drawing", onclick: () => clearDrawing() }, "✕")));
+    } else if (p.screenshots !== "never") {
       const on = state.shot;
       body.append(h("div", { class: "chip" + (on ? "" : " off") },
         h("span", { class: "ic" }, "▣"),
@@ -437,6 +635,18 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
         h("div", { class: "main" }, h("div", { class: "l1" }, "No element picked"),
           h("div", { class: "l2" }, "Point at what looks wrong to attach it with the component and source line that drew it."))));
     }
+    if (p.recording) {
+      body.append(h("div", { class: "chip" }, h("span", { class: "ic bad" }, ICONS.rec()),
+        h("div", { class: "main" }, h("div", { class: "l1" }, "Recording"), h("div", { class: "l2" }, p.recording.line + " · with the requests and errors meanwhile")),
+        h("button", { class: "rm", title: "Remove the recording", onclick: () => clearRecording() }, "✕")));
+    }
+    if (p.sizes) {
+      const on = state.sizes;
+      body.append(h("div", { class: "chip" + (on ? "" : " off") }, h("span", { class: "ic" }, ICONS.sizes()),
+        h("div", { class: "main" }, h("div", { class: "l1" }, on ? "Phone, tablet and desktop screenshots" : "Screen sizes (not included)"),
+          h("div", { class: "l2" }, "For layout bugs. The page is resized to 390, 820 and 1280 pixels wide for a moment.")),
+        h("button", { class: "rm", title: on ? "Leave out" : "Include", onclick: () => { state.sizes = !state.sizes; render(); } }, on ? "✕" : "＋")));
+    }
     const failed = p.failed || [];
     if (failed.length) {
       const more = (p.failed_total || failed.length) - failed.length;
@@ -449,7 +659,7 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
     if (p.console && p.console.count) {
       body.append(chip("console", "⚠", p.console.count + " console " + (p.console.count === 1 ? "error" : "errors"), p.console.newest, "warn"));
     }
-    if (p.actions) {
+    if (p.actions && !p.recording) {
       body.append(chip("actions", "☰", "Your last " + p.actions + " " + (p.actions === 1 ? "action" : "actions"), p.actions_detail || ""));
     }
 
@@ -569,18 +779,35 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
     });
     const send = h("button", { class: "send", title: "Send (Enter)", "aria-label": "Send", onclick: () => sendChat() }, ICONS.up());
     ui.send = send;
+    const shotsOK = p.screenshots !== "never";
     const tools = h("div", { class: "row" },
       h("button", { class: "btn small", title: "Point at an element to attach it", onclick: () => startPick() }, ICONS.target(), "Point"),
-      p.screenshots !== "never" ? h("button", {
-        class: "btn small" + (state.chatShot ? " on" : ""), title: "Attach a screenshot of this tab to your next message",
+      shotsOK ? h("button", { class: "btn small", title: "Draw on the page", onclick: () => startDraw() }, ICONS.pen(), "Draw") : null,
+      h("button", { class: "btn small", title: "Record steps with notes (Watch me)", onclick: () => startRecording() }, ICONS.rec(), "Record"),
+      shotsOK ? h("button", {
+        class: "btn small icon" + (state.chatShot ? " on" : ""), title: "Attach a screenshot of this tab to your next message", "aria-label": "Screenshot",
         onclick: () => { state.chatShot = !state.chatShot; render(); },
-      }, ICONS.camera(), "Screenshot") : null,
+      }, ICONS.camera()) : null,
+      p.sizes ? h("button", {
+        class: "btn small icon" + (state.chatSizes ? " on" : ""), title: "Attach phone, tablet and desktop screenshots to your next message", "aria-label": "Screen sizes",
+        onclick: () => { state.chatSizes = !state.chatSizes; render(); },
+      }, ICONS.sizes()) : null,
       send);
     const foot = h("div", { class: "foot" });
     if (p.element) {
       foot.append(h("div", { class: "chip" }, h("span", { class: "ic link" }, "⌖"),
         h("div", { class: "main" }, h("div", { class: "l1" }, p.element.label), h("div", { class: "l2" }, "Sent with your next message")),
         h("button", { class: "rm", title: "Leave out", onclick: () => clearElement() }, "✕")));
+    }
+    if (p.drawing) {
+      foot.append(h("div", { class: "chip" }, h("span", { class: "ic bad" }, ICONS.pen()),
+        h("div", { class: "main" }, h("div", { class: "l1" }, "Drawing · " + p.drawing.marks + (p.drawing.marks === 1 ? " mark" : " marks")), h("div", { class: "l2" }, "Sent with your next message")),
+        h("button", { class: "rm", title: "Remove", onclick: () => clearDrawing() }, "✕")));
+    }
+    if (p.recording) {
+      foot.append(h("div", { class: "chip" }, h("span", { class: "ic bad" }, ICONS.rec()),
+        h("div", { class: "main" }, h("div", { class: "l1" }, "Recording · " + p.recording.line), h("div", { class: "l2" }, "Sent with your next message")),
+        h("button", { class: "rm", title: "Remove", onclick: () => clearRecording() }, "✕")));
     }
     if (state.error) foot.append(h("div", { class: "err" }, state.error));
     const action = h("div", { class: "row hidden" });
@@ -807,18 +1034,22 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
     state.error = "";
     render();
     try {
-      const shot = state.shot && (state.preview || {}).screenshots !== "never";
+      const pv = state.preview || {};
+      const shot = state.shot && pv.screenshots !== "never";
+      const sizes = state.sizes && !!pv.sizes;
       const dst = curDest();
       if (dst === "panel") {
-        await call("agent.send", { text: state.note, context: true, screenshot: shot, exclude: Array.from(state.exclude) });
+        await call("agent.send", { text: state.note, context: true, screenshot: shot, sizes, exclude: Array.from(state.exclude) });
         state.note = "";
+        state.sizes = false;
         state.exclude.clear();
         state.view = "chat";
         await loadAgent();
         const p = await call("open").catch(() => null);
         if (p) state.preview = p;
       } else {
-        const r = await call("send", { note: state.note, dest: dst, screenshot: shot, exclude: Array.from(state.exclude) });
+        const r = await call("send", { note: state.note, dest: dst, screenshot: shot, sizes: sizes && dst === "terminal", exclude: Array.from(state.exclude) });
+        state.sizes = false;
         r.copied = await copy(r.dest === "report" ? r.markdown : r.prompt);
         state.result = r;
       }
@@ -832,20 +1063,139 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
   const sendChat = async () => {
     const c = chat();
     if (state.busy || !c || c.running) return;
-    if (!state.chatText.trim() && !(state.preview || {}).element) return;
+    const pv = state.preview || {};
+    if (!state.chatText.trim() && !pv.element && !pv.drawing && !pv.recording) return;
     state.busy = true;
     state.error = "";
     updateAction();
     try {
-      await call("agent.send", { text: state.chatText, context: false, screenshot: state.chatShot });
+      await call("agent.send", { text: state.chatText, context: false, screenshot: state.chatShot, sizes: state.chatSizes && !!pv.sizes });
       state.chatText = "";
       state.chatShot = false;
+      state.chatSizes = false;
       const p = await call("open").catch(() => null);
       if (p) state.preview = p;
     } catch (e) {
       state.error = e.message;
     }
     state.busy = false;
+    render();
+  };
+
+  // ---- drawing ----
+  const startDraw = () => {
+    state.drawing = true;
+    state.marks = [];
+    state.cur = null;
+    state.error = "";
+    render();
+    paintMarks();
+    renderDrawbar();
+  };
+  const cancelDraw = () => {
+    state.drawing = false;
+    state.marks = [];
+    state.cur = null;
+    paintMarks();
+    render();
+  };
+  const finishDraw = async () => {
+    if (!state.marks.length) { cancelDraw(); return; }
+    const marks = state.marks.map((m) => ({ kind: m.kind, points: m.points }));
+    // Hide everything first: Devpeek hit-tests and photographs the page.
+    state.drawing = false;
+    state.drawSending = true;
+    state.marks = [];
+    paintMarks();
+    render();
+    await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+    try {
+      await call("draw", { marks, vw: innerWidth, vh: innerHeight });
+    } catch (e) {
+      state.error = e.message;
+    }
+    state.drawSending = false;
+    state.open = true;
+    if (state.view !== "chat" || !chat()) state.result = null;
+    refresh();
+  };
+  const clearDrawing = async () => {
+    try { await call("clearDrawing"); } catch (e) {}
+    refresh();
+  };
+
+  // ---- "watch me" ----
+  const startRecording = async () => {
+    state.error = "";
+    try {
+      const st = await call("record.start");
+      state.recording = { startAt: Date.now() - ((st && st.elapsed) || 0), steps: (st && st.steps) || 0, notes: 0 };
+    } catch (e) {
+      state.error = e.message;
+    }
+    noteInput.value = "";
+    noteRow.classList.add("hidden");
+    render();
+  };
+  const stopRecording = async () => {
+    try { await call("record.stop"); } catch (e) { state.error = e.message; }
+    state.recording = null;
+    state.open = true;
+    state.result = null;
+    render();
+    refresh();
+  };
+  const cancelRecording = () => {
+    call("record.cancel").catch(() => {});
+    state.recording = null;
+    render();
+  };
+  const clearRecording = async () => {
+    try { await call("record.clear"); } catch (e) {}
+    refresh();
+  };
+  const toggleNote = () => {
+    noteRow.classList.toggle("hidden");
+    if (!noteRow.classList.contains("hidden")) setTimeout(() => noteInput.focus(), 0);
+  };
+  const addNote = async () => {
+    const text = noteInput.value.trim();
+    if (!text) return;
+    try {
+      const st = await call("record.note", { text });
+      noteInput.value = "";
+      noteRow.classList.add("hidden");
+      if (state.recording && st) { state.recording.notes = st.notes; state.recording.steps = st.steps; }
+      renderRec();
+    } catch (e) {
+      noteInput.value = text;
+    }
+  };
+
+  // ---- one click on "Fix with agent" ----
+  const FIX_TEXT = "Something failed on this page: see the failed requests and errors attached. Find the cause, fix it, and check the fix.";
+  const fixIt = async () => {
+    state.open = true;
+    state.view = "compose";
+    state.result = null;
+    render();
+    await refresh();
+    const c = chat();
+    if (c && c.running) {
+      // Don't interrupt the agent: leave the request in the box.
+      state.view = "chat";
+      state.chatText = FIX_TEXT;
+      render();
+      return;
+    }
+    if (canChat()) {
+      state.dest = "panel";
+      state.note = FIX_TEXT;
+      await send();
+      return;
+    }
+    state.dest = "terminal";
+    state.note = FIX_TEXT;
     render();
   };
 
@@ -884,6 +1234,13 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
       case "control":
         showControl(msg);
         break;
+      case "recording":
+        if (state.recording && msg.status) {
+          state.recording.steps = msg.status.steps || 0;
+          state.recording.notes = msg.status.notes || 0;
+          renderRec();
+        }
+        break;
       case "agent": {
         const ev = msg.event || {};
         const c = chat();
@@ -921,12 +1278,13 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
   // While hidden, a transparent shield takes clicks, so a click meant for the
   // panel never lands on the page underneath. passThrough leaves it off: the
   // agent hides the panel to click the element under it.
+  const hideable = [dock, tip, pickbar, panel, ctlbar, drawLayer, drawbar, recbar];
   globalThis.__devpeekPanelCapture = (on, outline, passThrough) => {
     clear(mask);
     mask.classList.toggle("shield", !!on && !passThrough);
     if (on) {
       root.classList.add("capturing");
-      for (const el of [launcher, tip, pickbar, panel, ctlbar]) el.style.setProperty("visibility", "hidden", "important");
+      for (const el of hideable) el.style.setProperty("visibility", "hidden", "important");
       const sensitive = 'input[type="password" i], input[autocomplete^="cc-" i], input[autocomplete="one-time-code" i], [data-devpeek-mask]';
       let n = 0;
       for (const el of document.querySelectorAll(sensitive)) {
@@ -941,13 +1299,17 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
       return new Promise((resolve) => requestAnimationFrame(() => requestAnimationFrame(() => resolve(true))));
     }
     mask.classList.add("hidden");
-    for (const el of [launcher, tip, pickbar, panel, ctlbar]) el.style.removeProperty("visibility");
+    for (const el of hideable) el.style.removeProperty("visibility");
     return true;
   };
 
   addEventListener("keydown", (e) => {
     if (!e.isTrusted) return;
     if (e.key === "Escape" && state.picking) { cancelPick(); return; }
+    if (state.drawing) {
+      if (e.key === "Escape") { e.preventDefault(); e.stopPropagation(); cancelDraw(); return; }
+      if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "z") { e.preventDefault(); e.stopPropagation(); state.marks.pop(); paintMarks(); renderDrawbar(); return; }
+    }
     if (e.code === "Period" && e.ctrlKey && e.shiftKey) {
       state.hiddenLauncher = !state.hiddenLauncher;
       renderLauncher();
@@ -967,6 +1329,13 @@ pre.diff span.add { color: #15803d; background: #effaf2; } pre.diff span.del { c
     // After a reload (for example the dev server's, after the agent's edit),
     // reopen the chat if one is running or waiting in this tab.
     setTimeout(() => {
+      // A recording continues across page loads.
+      call("record.state").then((st) => {
+        if (st && st.active) {
+          state.recording = { startAt: Date.now() - (st.elapsed || 0), steps: st.steps || 0, notes: st.notes || 0 };
+          render();
+        }
+      }, () => {});
       call("agent.state", { light: true }).then((s) => {
         if (s && s.control) showControl(s.control); // the agent loaded this page
         const c = s && s.chat;

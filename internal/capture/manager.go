@@ -94,6 +94,7 @@ func New(conn *cdp.Conn, st *store.Store, cfg config.Config, log *slog.Logger, o
 		attaching: map[string]bool{},
 		panel: panelState{
 			picked: map[string]*moment.Element{}, failures: map[string]failCount{}, counted: map[uint64]bool{}, domOn: map[string]bool{},
+			drawing: map[string]*moment.Drawing{}, rec: map[string]*recState{}, sizing: map[string]bool{},
 		},
 	}
 	m.corr = correlate.New(st, correlate.Options{
@@ -157,6 +158,9 @@ func (m *Manager) Run(ctx context.Context) error {
 
 	go m.screenshotsOnFailure(ctx)
 	if m.panelOn() {
+		m.panel.mu.Lock()
+		m.panel.ctx = ctx
+		m.panel.mu.Unlock()
 		go m.panelBadges(ctx)
 	}
 	go func() {

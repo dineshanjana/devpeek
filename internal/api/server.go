@@ -110,6 +110,7 @@ func (s *Server) Handler() http.Handler {
 	mux.HandleFunc("GET /v1/moments", s.listMoments)
 	mux.HandleFunc("GET /v1/moments/{id}", s.getMoment)
 	mux.HandleFunc("GET /v1/moments/{id}/screenshot", s.momentScreenshot)
+	mux.HandleFunc("GET /v1/moments/{id}/images/{n}", s.momentImage)
 	mux.HandleFunc("POST /v1/moments/{id}/delivered", s.momentDelivered)
 	mux.HandleFunc("GET /v1/agent/agents", s.agentsList)
 	mux.HandleFunc("GET /v1/agent/chats", s.chatsList)

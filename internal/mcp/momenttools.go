@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -61,12 +62,35 @@ func (t *tools) getMoment(ctx context.Context, _ *sdk.CallToolRequest, in moment
 			res.Content = append(res.Content, &sdk.TextContent{Text: "(screenshot unavailable: " + err.Error() + ")"})
 		}
 	}
+	if in.Screenshot == nil || *in.Screenshot {
+		// Recording steps and screen sizes, in the order the Markdown lists them.
+		for i, im := range out.Moment.Images {
+			if i >= maxMomentImages {
+				res.Content = append(res.Content, &sdk.TextContent{Text: fmt.Sprintf("(%d more images not shown)", len(out.Moment.Images)-i)})
+				break
+			}
+			label := fmt.Sprintf("Image %d: %s", i+1, im.Label)
+			img, err := rawImage(ctx, c, "/v1/moments/"+url.PathEscape(out.Moment.ID)+"/images/"+strconv.Itoa(i+1))
+			if err != nil {
+				res.Content = append(res.Content, &sdk.TextContent{Text: label + " (unavailable: " + err.Error() + ")"})
+				continue
+			}
+			res.Content = append(res.Content, &sdk.TextContent{Text: label}, &sdk.ImageContent{Data: img, MIMEType: "image/jpeg"})
+		}
+	}
 	_ = c.Post(ctx, "/v1/moments/"+url.PathEscape(out.Moment.ID)+"/delivered", nil, nil)
 	return res, nil, nil
 }
 
+// maxMomentImages limits the extra images get_moment returns.
+const maxMomentImages = 10
+
 func momentImage(ctx context.Context, c *client.Client, id string) ([]byte, error) {
-	resp, err := c.Raw(ctx, "/v1/moments/"+url.PathEscape(id)+"/screenshot", nil)
+	return rawImage(ctx, c, "/v1/moments/"+url.PathEscape(id)+"/screenshot")
+}
+
+func rawImage(ctx context.Context, c *client.Client, path string) ([]byte, error) {
+	resp, err := c.Raw(ctx, path, nil)
 	if err != nil {
 		return nil, err
 	}

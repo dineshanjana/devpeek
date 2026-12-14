@@ -136,7 +136,10 @@ type Moment struct {
 	Requests    []Request      `json:"requests"`
 	Console     []Console      `json:"console"`
 	Actions     []model.Action `json:"actions"`
+	Marks       []Mark         `json:"marks,omitempty"`           // drawn on the screenshot
+	Recording   *Recorded      `json:"recording,omitempty"`       // "watch me" timeline
 	Screenshot  string         `json:"screenshot_file,omitempty"` // local JPEG file
+	Images      []Image        `json:"images,omitempty"`          // step and screen-size screenshots
 	Capsule     string         `json:"capsule_file,omitempty"`    // bug report file
 	Delivered   *time.Time     `json:"delivered,omitempty"`       // handed to an agent
 	Omitted     []string       `json:"omitted,omitempty"`         // parts the user left out
@@ -182,7 +185,8 @@ func NewID() string {
 	return "m_" + hex.EncodeToString(b[:])
 }
 
-// Add stores m (assigning an ID and time if empty) and its screenshot.
+// Add stores m (assigning an ID and time if empty), its screenshot and the
+// data of its extra images, as files.
 func (s *Store) Add(m *Moment, shot []byte) (*Moment, error) {
 	if m.ID == "" {
 		m.ID = NewID()
@@ -190,15 +194,31 @@ func (s *Store) Add(m *Moment, shot []byte) (*Moment, error) {
 	if m.Time.IsZero() {
 		m.Time = time.Now()
 	}
-	if len(shot) > 0 {
+	write := func(name string, b []byte) (string, error) {
 		if err := os.MkdirAll(s.dir, 0o700); err != nil {
-			return nil, err
+			return "", err
 		}
-		p := filepath.Join(s.dir, m.ID+".jpg")
-		if err := os.WriteFile(p, shot, 0o600); err != nil {
+		p := filepath.Join(s.dir, name)
+		return p, os.WriteFile(p, b, 0o600)
+	}
+	if len(shot) > 0 {
+		p, err := write(m.ID+".jpg", shot)
+		if err != nil {
 			return nil, err
 		}
 		m.Screenshot = p
+	}
+	for i := range m.Images {
+		im := &m.Images[i]
+		if len(im.Data) == 0 {
+			continue
+		}
+		p, err := write(m.ID+"-"+itoa(i+1)+".jpg", im.Data)
+		if err != nil {
+			removeFiles(m)
+			return nil, err
+		}
+		im.File, im.Data = p, nil
 	}
 	s.mu.Lock()
 	s.items = append(s.items, m)
@@ -209,11 +229,21 @@ func (s *Store) Add(m *Moment, shot []byte) (*Moment, error) {
 	}
 	s.mu.Unlock()
 	for _, d := range drop {
-		if d.Screenshot != "" {
-			_ = os.Remove(d.Screenshot)
-		}
+		removeFiles(d)
 	}
 	return m, nil
+}
+
+// removeFiles deletes a moment's screenshot files.
+func removeFiles(m *Moment) {
+	if m.Screenshot != "" {
+		_ = os.Remove(m.Screenshot)
+	}
+	for _, im := range m.Images {
+		if im.File != "" {
+			_ = os.Remove(im.File)
+		}
+	}
 }
 
 // ErrNotFound is returned for unknown moment IDs.
@@ -290,6 +320,19 @@ func (s *Store) Screenshot(id string) ([]byte, error) {
 	return os.ReadFile(m.Screenshot)
 }
 
+// Image reads a moment's extra image n (1-based).
+func (s *Store) Image(id string, n int) ([]byte, Image, error) {
+	m, ok := s.Get(id)
+	if !ok {
+		return nil, Image{}, ErrNotFound
+	}
+	if n < 1 || n > len(m.Images) || m.Images[n-1].File == "" {
+		return nil, Image{}, errors.New("this moment has no such image")
+	}
+	b, err := os.ReadFile(m.Images[n-1].File)
+	return b, m.Images[n-1], err
+}
+
 // Reset removes all moments and their screenshots.
 func (s *Store) Reset() int {
 	s.mu.Lock()
@@ -297,9 +340,7 @@ func (s *Store) Reset() int {
 	s.items = nil
 	s.mu.Unlock()
 	for _, m := range items {
-		if m.Screenshot != "" {
-			_ = os.Remove(m.Screenshot)
-		}
+		removeFiles(m)
 	}
 	return len(items)
 }

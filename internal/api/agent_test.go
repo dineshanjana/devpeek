@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"github.com/dineshanjana/devpeek/internal/agentrun"
+	"github.com/dineshanjana/devpeek/internal/moment"
 )
 
 // agentServer runs chats with an "agent" that can't start, so the test sees
@@ -35,7 +36,7 @@ func TestPanelAgentSendAttachesMoment(t *testing.T) {
 		t.Fatalf("state = %+v", state)
 	}
 	args, _ := json.Marshal(map[string]any{"text": "total is wrong", "context": true, "screenshot": true})
-	if _, err := s.PanelAgent(ctx, "T1", "send", args, pickedTotal); err != nil {
+	if _, err := s.PanelAgent(ctx, "T1", "send", args, &moment.Attach{Element: pickedTotal}); err != nil {
 		t.Fatal(err)
 	}
 	var chat *agentrun.ChatView

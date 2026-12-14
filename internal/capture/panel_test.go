@@ -17,7 +17,7 @@ import (
 
 type countingHandler struct{ calls atomic.Int32 }
 
-func (h *countingHandler) PanelOpen(context.Context, string, *moment.Element) (any, error) {
+func (h *countingHandler) PanelOpen(context.Context, string, *moment.Attach) (any, error) {
 	h.calls.Add(1)
 	return nil, nil
 }
@@ -26,7 +26,7 @@ func (h *countingHandler) PanelSend(context.Context, string, PanelSend) (any, er
 	return nil, nil
 }
 func (h *countingHandler) ResolveElement(context.Context, *moment.Element) {}
-func (h *countingHandler) PanelAgent(context.Context, string, string, json.RawMessage, *moment.Element) (any, error) {
+func (h *countingHandler) PanelAgent(context.Context, string, string, json.RawMessage, *moment.Attach) (any, error) {
 	h.calls.Add(1)
 	return nil, nil
 }

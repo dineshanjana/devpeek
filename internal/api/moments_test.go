@@ -68,7 +68,7 @@ var pickedTotal = &moment.Element{
 func TestPanelSendToTerminal(t *testing.T) {
 	s, b := momentServer(t)
 	out, err := s.PanelSend(context.Background(), "T1", capture.PanelSend{
-		Note: "total is wrong", Dest: moment.ToTerminal, Screenshot: true, Element: pickedTotal,
+		Note: "total is wrong", Dest: moment.ToTerminal, Screenshot: true, Attach: &moment.Attach{Element: pickedTotal},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -117,7 +117,7 @@ func TestPanelSendToTerminal(t *testing.T) {
 		t.Error("redaction changed the caller's element")
 	}
 	// Remembered: with screenshots on "ask", the next preview has it on.
-	prev, _ := s.PanelOpen(context.Background(), "T1", pickedTotal)
+	prev, _ := s.PanelOpen(context.Background(), "T1", &moment.Attach{Element: pickedTotal})
 	p := prev.(panelPreview)
 	if !p.ScreenshotOn || p.Screenshots != "ask" || p.FailedTotal != 1 || p.Element == nil ||
 		!strings.Contains(p.Element.Detail, "src/components/TotalCard.tsx:42") || p.Console.Count != 1 || p.Actions != 1 {
@@ -128,7 +128,7 @@ func TestPanelSendToTerminal(t *testing.T) {
 func TestPanelSendExcludesAndReport(t *testing.T) {
 	s, b := momentServer(t)
 	out, err := s.PanelSend(context.Background(), "T1", capture.PanelSend{
-		Note: "save fails", Dest: moment.ToReport, Element: pickedTotal, Exclude: []string{"element", "console", "requests", "actions"},
+		Note: "save fails", Dest: moment.ToReport, Attach: &moment.Attach{Element: pickedTotal}, Exclude: []string{"element", "console", "requests", "actions"},
 	})
 	if err != nil {
 		t.Fatal(err)

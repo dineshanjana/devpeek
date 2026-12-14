@@ -40,7 +40,8 @@ const systemNote = "You are running inside the Devpeek panel, next to the user's
 
 // browserNote is added when the agent may use the browser. %d is the
 // number of fix attempts before it stops and asks.
-const browserNote = " You can use the user's browser tab with the devpeek tools browser_snapshot, browser_click, browser_type, browser_select, browser_press, browser_navigate, browser_replay_actions, browser_screenshot and wait_for_reload; the user approves browser use in the panel. " +
+const browserNote = " You can use the user's browser tab with the devpeek tools browser_snapshot, browser_click, browser_type, browser_select, browser_press, browser_navigate, browser_replay_actions, browser_screenshot, browser_screen_sizes (phone, tablet and desktop, for layout bugs) and wait_for_reload; the user approves browser use in the panel. " +
+	"When the user drew numbered marks or recorded steps, the moment in their message lists what each mark points at and each step; follow the recorded steps to reproduce. " +
 	"To fix a bug, work in this loop: 1. Reproduce: browser_replay_actions repeats the user's last steps (or use the browser tools), and get_failed_requests confirms the same failure. " +
 	"2. Fix: read the trace and the code, then edit. 3. Reload: call wait_for_reload; if you changed backend code that runs under devpeek run, call restart_backend first, then browser_navigate with reload true. " +
 	"4. Verify: repeat the steps and check the result with get_failed_requests, expect_request or browser_snapshot. Still failing: go back to 2, at most %d times, then stop and ask the user. " +
@@ -334,7 +335,25 @@ type Message struct {
 	Display string   // what the panel shows as the user's message
 	Attach  []string // labels of attachments, for the panel
 	Image   string   // screenshot file (Codex: --image; Claude Code: inline)
+	Images  []string // more screenshots (recording steps, screen sizes), after Image
 	Origin  string   // the app's origin (scheme://host:port): where browser tools may go
+}
+
+// maxImages limits the screenshots sent with one message.
+const maxImages = 12
+
+// messageImages is the screenshot followed by the extra images.
+func messageImages(msg Message) []string {
+	var out []string
+	if msg.Image != "" {
+		out = append(out, msg.Image)
+	}
+	for _, f := range msg.Images {
+		if f != "" && len(out) < maxImages {
+			out = append(out, f)
+		}
+	}
+	return out
 }
 
 // Send starts a chat in the tab or continues it, and returns the chat ID.
@@ -453,8 +472,8 @@ func (m *Manager) claudeTurn(c *Conversation, ag Agent, msg Message) error {
 		}
 	}
 	content := []map[string]any{{"type": "text", "text": msg.Text}}
-	if msg.Image != "" {
-		if b, err := os.ReadFile(msg.Image); err == nil && len(b) < 5<<20 {
+	for _, f := range messageImages(msg) {
+		if b, err := os.ReadFile(f); err == nil && len(b) < 5<<20 {
 			content = append(content, map[string]any{"type": "image", "source": map[string]any{
 				"type": "base64", "media_type": "image/jpeg", "data": base64.StdEncoding.EncodeToString(b)}})
 		}
@@ -580,8 +599,8 @@ func (m *Manager) codexTurn(c *Conversation, ag Agent, msg Message) error {
 	} else {
 		prompt = m.note() + "\n\n" + prompt
 	}
-	if msg.Image != "" {
-		args = append(args, "--image", msg.Image)
+	for _, f := range messageImages(msg) {
+		args = append(args, "--image", f)
 	}
 	cmd := exec.Command(ag.path, args...)
 	cmd.Dir = c.Project

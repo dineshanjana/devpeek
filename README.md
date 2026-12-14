@@ -117,7 +117,7 @@ Then ask your agent: *"Saving my profile fails. Check Devpeek and fix it."*
 | `generate_types` | TypeScript, Zod or Go types for one endpoint's request, response and error bodies |
 | `check_contract` | Compares what the frontend actually sent with the Go structs that decode it, or with an OpenAPI file |
 | `get_capsule` | A [bug capsule](#share-a-bug-capsules): the user's steps, failed requests, console and backend errors. Live (`last: "2m"`) or from a capsule file |
-| `get_moment` | A [browser moment](#ask-your-agent-from-the-browser) the user sent from the Devpeek panel: their note, a screenshot, the element and component they pointed at, related requests and errors |
+| `get_moment` | A [browser moment](#ask-your-agent-from-the-browser) the user sent from the Devpeek panel: their note, a screenshot, the element and component they pointed at, what they drew, their recorded steps, related requests and errors, plus any extra screenshots (recording, phone, tablet, desktop) |
 | `list_moments` | Moments the user sent, newest first, and whether an agent has read each one |
 | `get_user_actions` | What the user did in the page: clicks, form changes (never the typed values), submits, navigations |
 | `list_sessions` | Saved [history](#history) sessions |
@@ -125,6 +125,7 @@ Then ask your agent: *"Saving my profile fails. Check Devpeek and fix it."*
 | `browser_snapshot`, `browser_screenshot` | The page as a list of elements with refs (`[e12]`), or a screenshot. In [panel chats](#the-agent-checks-its-fix-in-your-browser) |
 | `browser_click`, `browser_type`, `browser_select`, `browser_press`, `browser_navigate` | Act in the page like a user, after you allow it. In panel chats |
 | `browser_replay_actions`, `wait_for_reload` | Repeat the user's last steps and list requests that failed; wait for the dev server to reload the page. In panel chats |
+| `browser_screen_sizes` | Screenshots of the page at phone, tablet and desktop width. In panel chats |
 | `restart_backend`, `show_result` | Restart a `devpeek run` backend (asks first); show the result card with checks and before/after screenshots. In panel chats |
 
 All tools are bounded (item and body-size limits) and **always redacted**. All are read-only except the `browser_*`, `wait_for_reload`, `restart_backend` and `show_result` tools, which exist only in panel chats (or when you [turn them on](#the-agent-checks-its-fix-in-your-browser) for terminal agents) and act only after you allow it. `get_moment` returns the screenshot of a moment the user chose to send; in panel chats, `browser_screenshot` returns the page the agent is using.
@@ -437,7 +438,7 @@ A capsule holds the steps you took (clicks, form changes, submits, navigations),
 The Chrome window Devpeek opens has a small **Ask Devpeek** button at the bottom of the page. When something looks wrong, you show your agent instead of describing it:
 
 1. Click the button. A panel opens on the right; a red badge on the button counts failed requests and page errors (hover it to see them).
-2. Click **Point at an element**, then click the thing that's wrong (a total, a button, an empty list). Chrome highlights it and Devpeek finds the component and source line that rendered it.
+2. Click **Point**, then click the thing that's wrong (a total, a button, an empty list). Chrome highlights it and Devpeek finds the component and source line that rendered it. Or [draw on the page, or record your steps](#draw-record-your-steps-or-check-every-screen-size).
 3. Write what's wrong and click **Send** (or Ctrl+Enter).
 
 Devpeek saves a **moment**: your note, a screenshot, the element (React, Vue or Svelte component, `file:line`, props, parent components), the requests that fed it, failed requests with their server and database time, console errors and your last clicks. Before you send, the panel lists everything that will be attached, and you can leave any of it out.
@@ -467,6 +468,28 @@ devpeek moment screenshot [id] -o shot.jpg
 **The page can't reach the panel.** The panel runs in a separate, isolated script context that only Devpeek can talk to, inside a closed shadow root, so the app's own scripts can't read it, click it or send messages to your agent through it. Clicks and typing in the panel aren't recorded as user actions. The panel is only added to the browser Devpeek launched, never to your own browser with `--attach`; `agent.panel: false` turns it off, and Ctrl+Shift+. hides the button.
 
 Moments are kept in memory (the newest 50) and their screenshots in `~/.devpeek/moments`, which is emptied when Devpeek starts.
+
+### Draw, record your steps, or check every screen size
+
+Sometimes pointing at one element isn't enough. The panel has three more ways to show the problem:
+
+* **Draw.** Click **Draw** and mark up the page itself: **Arrow**, **Box** or **Pen**, numbered in the order you draw them (Ctrl+Z undoes, Esc cancels). Click **Done** and your marks are drawn into the screenshot, and the agent also gets a list of them with the element under each one: `1 · arrow pointing at <button#save> "Save profile" in ProfileForm src/ProfileForm.tsx:58`. Your note can then say "1 should save, 2 should go away".
+* **Watch me.** Click **Watch me** and use your app as usual. A bar at the top counts your steps; **Note** adds a line in your own words at that moment ("this should show 3 items"). Devpeek takes a screenshot after each burst of steps. Click **Done** and the agent gets a timeline: each click and page change, the requests and console errors that happened in between, your notes and the screenshots, all timed from the start. The recording keeps going when the page reloads. Limits: 10 minutes, 20 notes, 12 screenshots.
+* **Screen sizes.** For layout bugs, add **Phone, tablet and desktop screenshots**. Devpeek briefly resizes the page to 390, 820 and 1280 pixels wide, takes a screenshot at each width and puts it back.
+
+```text
+## Recording: what the user did, step by step (0:06)
+1. [0:02] clicked field "Date of birth"
+2. [0:03] changed field "Date of birth" (typed 10 characters)
+3. [0:03] clicked button "Save profile"
+   - [0:03] request #3 PATCH /api/profile → 501 in 6ms ✗ failed
+   - [0:03] console error `Saving profile failed: 501`
+   - [0:05] user note: "Saving should work with this date"
+```
+
+**Fix with agent.** When requests fail or the page logs errors, a red **Fix with agent** button appears next to Ask Devpeek. One click sends the failures and errors to your agent, asking it to find the cause, fix it and check the fix. With chat turned off, it fills in the message for your terminal agent instead, so you can add to it before sending.
+
+`get_moment` returns the extra images after the main screenshot, each with a label (`Recording at 0:03`, `Phone (390×844)`). In a panel chat, the agent can also take the three screen sizes itself with `browser_screen_sizes`, for example to check a CSS fix at every width.
 
 ### Chat with your agent in the panel
 
@@ -614,7 +637,7 @@ Chrome (managed) ──CDP over WebSocket, 127.0.0.1──► devpeek daemon ─
 * **The OpenTelemetry receiver** listens on `127.0.0.1` only, checks the Host header and refuses browser requests. It needs no token, so any local process can send it data, just like any local process can write to your terminal. It only accepts data; it never returns captured traffic.
 * **The API is locked down:** loopback only, random token in a user-only file (`~/.devpeek/daemon.json`), Host-header check (DNS rebinding) and rejection of browser-originated requests (CSRF).
 * **Capsules, history and screenshots.** Capsules and history files contain redacted data and are saved with user-only permissions. Screenshots can't be redacted; check them before sharing a capsule, or use `--no-screenshots`. The MCP tools never return an unredacted capsule (`--reveal`) or a capsule's screenshots.
-* **The Devpeek panel** runs in an isolated script context the page can't reach, and its screenshots hide the panel and cover password, card-number and one-time-code fields. A moment's screenshot goes to your agent only when you include it.
+* **The Devpeek panel** runs in an isolated script context the page can't reach, and its screenshots hide the panel and cover password, card-number and one-time-code fields. A moment's screenshot goes to your agent only when you include it. With screenshots off (`agent.screenshots: never`), drawings and recordings keep their text but send no images, and screen sizes aren't taken. A recording's steps never include what you typed, only how many characters; your notes go through redaction like everything else.
 * **The panel chat** runs your installed Claude Code or Codex as you, on this computer, in your project folder. What you send, including the screenshot, goes to that agent's AI provider, as it would from your terminal. Claude Code's edits, commands and other tools wait for your approval in the panel; Codex gets the sandbox you choose. The chat's settings files live in `~/.devpeek/agent` with user-only permissions and are deleted when Devpeek starts.
 * **The agent using the page** acts only in the tab of its chat, only on your app's site, and only after you allow it (unless you set `agent.browser.control: allow`). Its view of the page never includes password values or the Devpeek panel, and it goes through the same redaction as everything else. While Devpeek hides the panel for a screenshot, clicks meant for the panel are caught instead of reaching your page.
 * **The prompt hook** only asks the local daemon for a summary. It discards the prompt text Claude Code passes to it and never stores or sends it.
@@ -682,6 +705,8 @@ backend:
 * The mock doesn't replay WebSockets or streaming responses.
 * User actions come from a script in the page, so clicks inside cross-origin iframes the browser doesn't let Devpeek reach, canvas apps and native dialogs are missing. "After clicked …" in a capsule is the latest action within 10 seconds, a strong hint rather than proof.
 * The Devpeek panel finds components through development builds of React, Vue and Svelte; production builds have no source locations. On React 19 the location comes from a stack trace and is marked `likely`. Pages with a strict content security policy haven't been tested with the panel.
+* **Screen sizes** use Chrome's device emulation, not real devices: fonts, scrollbars and touch behave like desktop Chrome. Pages without a `<meta name="viewport">` tag show at phone width the way a phone shows them, zoomed out.
+* **Watch me** records what the page's own action script sees: the same limits as above apply (cross-origin iframes, canvas, native dialogs).
 * In the panel chat, Codex can't ask before each change; you choose **Allow edits** or **Read only** once per chat instead. Its browser actions and restarts are still asked in the panel.
 * The agent can't answer native dialogs (`alert`, `confirm`, file pickers) or reach into cross-origin iframes. On pages whose content security policy blocks `data:` images, the result card's screenshots don't show.
 * Devpeek has no browser extension. To record your everyday Chrome, turn on remote debugging and use [`--attach`](#record-your-own-browser---attach).
