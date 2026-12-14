@@ -58,7 +58,7 @@ func NewClient(service string) *Client {
 		service = defaultService()
 	}
 	c := &Client{service: service, wake: make(chan struct{}, 1), http: &http.Client{Timeout: 3 * time.Second}}
-	if v := os.Getenv("DEVPEEK_DISABLE"); v == "1" || strings.EqualFold(v, "true") {
+	if envDisabled() {
 		c.disabled = true
 		return c
 	}
@@ -283,4 +283,10 @@ type logRecord struct {
 	TraceID string            `json:"trace_id,omitempty"`
 	SpanID  string            `json:"span_id,omitempty"`
 	Source  string            `json:"source"`
+}
+
+// envDisabled reports DEVPEEK_DISABLE=1 (or true): Devpeek stays out of the way.
+func envDisabled() bool {
+	v := os.Getenv("DEVPEEK_DISABLE")
+	return v == "1" || strings.EqualFold(v, "true")
 }

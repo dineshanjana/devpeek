@@ -100,8 +100,8 @@ Then ask your agent: *"Saving my profile fails. Check Devpeek and fix it."*
 | Tool | What it returns |
 |---|---|
 | `list_tabs` | Recorded tabs with title, URL and request count |
-| `get_recent_requests` | Request summaries, filterable by method, status, host, type, tab, URL, time |
-| `get_failed_requests` | 4xx/5xx, network, CORS and blocked requests |
+| `get_recent_requests` | Request summaries, filterable by method, status, host, type, tab, URL, time; with a connected backend also server and database time, the slowest query and N+1 queries |
+| `get_failed_requests` | 4xx/5xx, network, CORS and blocked requests, with the backend's error |
 | `get_request_details` | Headers, bodies, timing, redirects, failure, **`sent_by` / `called_from` source locations** and, with a [backend connected](#see-the-backend-too), **`served_by`**, backend errors and log lines |
 | `get_api_endpoints` | Endpoint patterns (`GET /api/users/:id`) with calls, errors and latency |
 | `get_network_summary` | Totals, failing endpoints and slowest requests for a time window |
@@ -132,6 +132,7 @@ All tools are read-only, bounded (item and body-size limits), and **always redac
 | `devpeek open <url>` | Open a tab (relaunches the browser if you closed it) |
 | `devpeek tabs` | Recorded tabs |
 | `devpeek watch [filters] [--console]` | Live stream of completed requests |
+| `devpeek watch --backend [--queries] [--slow 500ms]` | Live stream with server time, database time, the slowest query, N+1 queries and backend errors ([details](#live-server-and-database-time-devpeek-watch---backend)) |
 | `devpeek requests [filters]` | Captured requests |
 | `devpeek errors [filters]` | Failed requests only |
 | `devpeek search <text>` | Search URLs and captured bodies |
@@ -223,7 +224,7 @@ Snapshots are saved redacted in `~/.devpeek/snapshots/`. `diff a b` compares two
 
 ### Terminal UI: `devpeek tui`
 
-A full-screen live view. `1` `2` `3` switch between requests, errors and endpoints; `↑` `↓` and `enter` open a request's details; `/` searches; `f` shows only fetch/XHR; `t` switches between browser tabs; `space` pauses; `c` copies the request as curl; `x` clears; `q` quits.
+A full-screen live view. Once a backend reports timing, the request list gains SERVER and DB columns (a `!` marks repeated queries). `1` `2` `3` switch between requests, errors and endpoints; `↑` `↓` and `enter` open a request's details; `/` searches; `f` shows only fetch/XHR; `t` switches between browser tabs; `space` pauses; `c` copies the request as curl; `x` clears; `q` quits.
 
 ### Record your own browser: `--attach`
 
@@ -259,9 +260,44 @@ $ devpeek trace 13
     +8ms           ████████████         db           4ms      SELECT * FROM exports WHERE user_id = $1
 ```
 
+### Live server and database time: `devpeek watch --backend`
+
+Watch every request with the time spent in your server and its database, as you click through the app:
+
+```text
+$ devpeek watch --backend
+Watching · backend: api (middleware) · Ctrl+C to stop
+TIME      ID     METHOD STATUS   TOTAL  SERVER  DB            URL
+10:02:31  #42    GET    200      1.42s   1.40s  1.05s · 3q    localhost:8080/api/transactions
+          └─ slowest    980ms  SELECT id, amount, category FROM transactions WHERE org_id = $1
+10:02:32  #43    PATCH  500      141ms   120ms  8ms · 1q      localhost:8080/api/profile
+          └─ error     db: invalid input syntax for type date: "10-12-1995"   handlers.go:112 (main.updateProfile)
+10:02:34  #45    GET    200      310ms   290ms  210ms · 25q   localhost:8080/api/categories
+          └─ N+1       ×25 SELECT * FROM categories WHERE id = $1   210ms
+10:02:36  #46    POST   200       95ms       —  —             localhost:8080/api/upload
+^C
+48 requests · 2 failed · backend linked: 41
+Slowest server:  GET /api/transactions              1.40s (DB 1.05s)
+Most DB time:    GET /api/transactions              3 queries · 1.05s
+N+1:             GET /api/categories                ×25 same query
+```
+
+**TOTAL** is what the browser saw, **SERVER** the time inside your backend, **DB** the summed query time and number of queries. A line underneath appears only when it matters: the slowest query when it takes a large share of the time, a query repeated 5+ times (N+1), or the backend error. `—` means the backend reported nothing for that request. Colours: green under 200 ms, yellow under 1 s, red above.
+
+| Option | |
+|---|---|
+| `--queries` | List every query and code section under each request (repeats collapsed to `×12`) |
+| `--slow 500ms` | Only requests that took at least this long |
+| `--wait 1s` | How long a line may wait for its backend data (the middleware sends every 0.2 s) |
+| `--json` | One JSON object per request, with a `backend` field |
+
+Scripts, styles and images are left out by default (they never reach your backend); `-t` and the other filters work as in `devpeek requests`. Server and database time need the Go middleware or OpenTelemetry; with only `devpeek run` you still see backend errors from the logs.
+
+### Connecting a backend
+
 There are three ways to connect a backend. Use any of them, or combine them.
 
-### 1. Any language: `devpeek run`
+#### 1. Any language: `devpeek run`
 
 Start your server through Devpeek. Its output still appears in your terminal unchanged; Devpeek also records it:
 
@@ -273,30 +309,41 @@ devpeek run -- python manage.py runserver
 
 Devpeek reads JSON, logfmt and plain-text log lines (including access logs) and keeps panics and stack traces together as one entry. Errors and warnings written while a browser request was in flight show up in that request's `inspect`; access-log lines (`GET /api/users 200`) link to the matching request. See them all with `devpeek logs`.
 
-`devpeek run` also sets `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_SERVICE_NAME` (only if you haven't set them), so an app that already uses OpenTelemetry sends its traces to Devpeek with no other change.
+`devpeek run` also sets `OTEL_EXPORTER_OTLP_ENDPOINT` and `OTEL_SERVICE_NAME` (only if you haven't set them), so an app that already uses OpenTelemetry sends its traces to Devpeek with no other change. It also shortens OpenTelemetry's batching delay to 0.2 s, so spans show up live instead of every 5 seconds.
 
-### 2. Go: the middleware
+#### 2. Go: the middleware
+
+Two lines give server time and database time for every request:
 
 ```go
 import devpeek "github.com/dineshanjana/devpeek/middleware"
 
-mux := http.NewServeMux()
+db, err := devpeek.OpenDB("pgx", os.Getenv("DATABASE_URL")) // instead of sql.Open
 // …
 http.ListenAndServe(":8089", devpeek.Handler(mux))
-
-// optional: log lines tagged with the request they belong to
-slog.SetDefault(slog.New(devpeek.SlogHandler(slog.NewTextHandler(os.Stderr, nil))))
-
-// optional: database queries and outgoing calls
-sp := devpeek.StartSpan(ctx, "db", "postgres")
-sp.SetQuery("SELECT * FROM users WHERE id = $1")
-defer sp.End(err)
-client := &http.Client{Transport: devpeek.Transport(http.DefaultTransport)}
 ```
+
+`devpeek.OpenDB` returns a normal `*sql.DB` on the same driver (pgx, lib/pq, MySQL, SQLite…), so sqlx, sqlc, GORM, bun and ent work on top of it unchanged. Each query made with the request's context (`db.QueryContext(r.Context(), …)`, `gorm.WithContext(r.Context())`) is reported with its SQL, duration, error and the line of your code that ran it; its time runs until the rows are closed. Queries without a request context run normally and aren't recorded. If you open the database from a connector, use `devpeek.OpenDBConnector(connector)`.
 
 The middleware reports each request's route, **the handler's file and line**, status, error response body and **panics with their stack**. It adds an `X-Devpeek-Span` response header, which gives Devpeek an *exact* link between the browser request and the server request. It uses only the standard library (Go 1.23+), never blocks or fails your requests, and does nothing when Devpeek isn't running. Set `DEVPEEK_DISABLE=1` to turn it off, for example in production.
 
-### 3. OpenTelemetry (any language)
+Optional extras:
+
+```go
+// log lines tagged with the request they belong to
+slog.SetDefault(slog.New(devpeek.SlogHandler(slog.NewTextHandler(os.Stderr, nil))))
+
+// time a section of your own code, or a query made outside database/sql (pgxpool…)
+sp := devpeek.StartSpan(ctx, devpeek.KindInternal, "build report")
+defer sp.End(err)
+
+// outgoing HTTP calls
+client := &http.Client{Transport: devpeek.Transport(http.DefaultTransport)}
+```
+
+**Overhead.** Devpeek reads the clock before and after each query and sends the result in the background; your query never waits for Devpeek. Measured against a driver that answers instantly (so the share is as large as it can get), `OpenDB` adds about 1 µs to a query and 0.6 µs to an exec; finding the calling line costs about 2 µs more, at most once a second for each distinct SQL statement. Queries outside a request cost nothing measurable. Run `go test -run '^$' -bench . ./middleware` to measure it on your machine.
+
+#### 3. OpenTelemetry (any language)
 
 Devpeek runs an OTLP/HTTP receiver on `http://127.0.0.1:4318` (JSON and protobuf, traces and logs). Point your exporter at it:
 

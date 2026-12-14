@@ -17,6 +17,7 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dineshanjana/devpeek/internal/api"
+	"github.com/dineshanjana/devpeek/internal/backend"
 	"github.com/dineshanjana/devpeek/internal/client"
 	"github.com/dineshanjana/devpeek/internal/endpoints"
 	"github.com/dineshanjana/devpeek/internal/model"
@@ -73,7 +74,7 @@ type apiSource struct{ c *client.Client }
 
 func (s *apiSource) Requests(ctx context.Context) ([]api.RequestSummary, error) {
 	var res api.ListResponse[api.RequestSummary]
-	err := s.c.Get(ctx, "/v1/requests", url.Values{"limit": {"2000"}}, &res)
+	err := s.c.Get(ctx, "/v1/requests", url.Values{"limit": {"2000"}, "backend": {"true"}}, &res)
 	return res.Items, err
 }
 
@@ -106,7 +107,8 @@ func (s *apiSource) Reset(ctx context.Context) error {
 }
 
 func (s *apiSource) Stream(ctx context.Context, fn func(string, []byte)) error {
-	resp, err := s.c.Raw(ctx, "/v1/stream", url.Values{})
+	// backend=true: each request waits (briefly) for its server and DB time.
+	resp, err := s.c.Raw(ctx, "/v1/stream", url.Values{"backend": {"true"}, "wait": {"1s"}})
 	if err != nil {
 		return err
 	}
@@ -158,18 +160,21 @@ type tuiModel struct {
 
 	width, height int
 
-	view      int
-	reqs      []api.RequestSummary // ascending by ID
-	index     map[uint64]int
-	eps       []endpoints.Endpoint
-	tabs      []model.Tab
-	tabFilter string // "" = all tabs
-	apiOnly   bool
-	search    string
-	searching bool
-	follow    bool
-	cursor    int // row in the visible list
-	offset    int // first visible row
+	view int
+	reqs []api.RequestSummary // ascending by ID
+	// hasBackend: some request has server timing, so the SERVER and DB
+	// columns are worth their space.
+	hasBackend bool
+	index      map[uint64]int
+	eps        []endpoints.Endpoint
+	tabs       []model.Tab
+	tabFilter  string // "" = all tabs
+	apiOnly    bool
+	search     string
+	searching  bool
+	follow     bool
+	cursor     int // row in the visible list
+	offset     int // first visible row
 
 	detail       *api.DetailResponse
 	detailLines  []string
@@ -370,6 +375,9 @@ func (m *tuiModel) handleEvent(ev tuiStreamMsg) {
 }
 
 func (m *tuiModel) upsert(r api.RequestSummary) {
+	if r.Backend.HasServer() {
+		m.hasBackend = true
+	}
 	if i, ok := m.index[r.ID]; ok {
 		m.reqs[i] = r
 		return
@@ -819,7 +827,11 @@ func (m *tuiModel) renderRequests() string {
 	vis := m.visible()
 	var b strings.Builder
 	cols := m.width - 2
-	b.WriteString(tuiDim.Render(fit("     ID  TIME      METHOD  STATUS     DUR  TYPE        URL", cols)))
+	head := "     ID  TIME      METHOD  STATUS     DUR  TYPE        URL"
+	if m.hasBackend {
+		head = "     ID  TIME      METHOD  STATUS     DUR   SERVER  DB         TYPE        URL"
+	}
+	b.WriteString(tuiDim.Render(fit(head, cols)))
 	b.WriteString("\n")
 	if len(vis) == 0 {
 		msg := "  waiting for requests… use your app in the Devpeek browser"
@@ -850,7 +862,12 @@ func (m *tuiModel) renderRequests() string {
 		}
 		urlW := max(10, cols-56)
 		prefix := fmt.Sprintf("%7s  %s  %-6s  ", "#"+strconv.FormatUint(r.ID, 10), r.Time.Local().Format("15:04:05"), fit(r.Method, 6))
-		rest := fmt.Sprintf("  %7s  %-10s  %s", fmtDuration(r.DurationMs), fit(strings.ToLower(typ), 10), truncMiddle(target, urlW))
+		backendCols := ""
+		if m.hasBackend {
+			urlW = max(10, cols-76)
+			backendCols = "  " + tuiBackendCols(r.Backend)
+		}
+		rest := fmt.Sprintf("  %7s%s  %-10s  %s", fmtDuration(r.DurationMs), backendCols, fit(strings.ToLower(typ), 10), truncMiddle(target, urlW))
 		if row == m.cursor {
 			b.WriteString(tuiSelected.Render(fit(prefix+fmt.Sprintf("%-6s", status)+rest, cols)))
 		} else {
@@ -861,6 +878,22 @@ func (m *tuiModel) renderRequests() string {
 	}
 	b.WriteString(strings.Repeat("\n", max(0, h-1-lines)))
 	return b.String()
+}
+
+// tuiBackendCols renders the SERVER and DB columns (18 cells): server time,
+// then database time and query count, or "—" when the backend sent nothing.
+func tuiBackendCols(b *backend.Summary) string {
+	server, db := "—", "—"
+	if b.HasServer() {
+		server = fmtMs(*b.ServerMs)
+		if b.DBMs != nil {
+			db = fmtMs(*b.DBMs) + "·" + strconv.Itoa(b.Queries) + "q"
+		}
+		if b.Repeated != nil {
+			db += "!" // repeated query (N+1); details in the request view
+		}
+	}
+	return pad(server, 7, true) + "  " + fit(db, 9)
 }
 
 func tuiStatus(r api.RequestSummary) string {

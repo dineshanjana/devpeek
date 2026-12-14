@@ -274,8 +274,13 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, onlyErrors bool) {
 	}
 	items, total := s.St.Query(f)
 	rep := &redact.Report{}
+	wantBackend, backendParts := backendParam(r.URL.Query().Get("backend"))
 	out := make([]RequestSummary, len(items))
 	for i, it := range items {
+		var bs *backend.Summary
+		if wantBackend && mayReachBackend(it.ResourceType) {
+			bs = s.BackendSummary(&it, backendParts, false, rep)
+		}
 		s.enrich(&it)
 		it.URL = s.Redactor.URL(it.URL, "url", rep)
 		it.Path = s.Redactor.Text(it.Path, "path", rep)
@@ -285,6 +290,7 @@ func (s *Server) list(w http.ResponseWriter, r *http.Request, onlyErrors bool) {
 			it.Failure = &fc
 		}
 		out[i] = Summarize(it)
+		out[i].Backend = bs
 		if it.ResourceType == "websocket" {
 			st, _ := s.St.FrameStats(it.ID)
 			out[i].WebSocket = &st
@@ -939,10 +945,57 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 		flusher.Flush()
 		return nil
 	}
+
+	// With backend=true each request waits (up to "wait") for its backend
+	// data, which arrives a little after the browser sees the response.
+	// Requests are released in order.
+	wantBackend, backendParts := backendParam(r.URL.Query().Get("backend"))
+	wait := time.Second
+	if v := r.URL.Query().Get("wait"); v != "" {
+		if d, err := time.ParseDuration(v); err == nil && d >= 0 && d <= 30*time.Second {
+			wait = d
+		}
+	}
+	var queue []pendingRequest
+	var tick <-chan time.Time
+	if wantBackend {
+		t := time.NewTicker(50 * time.Millisecond)
+		defer t.Stop()
+		tick = t.C
+	}
+	hosts := backendHosts{s: s}
+	emit := func(rec model.Request) error {
+		var bs *backend.Summary
+		if wantBackend {
+			bs = s.BackendSummary(&rec, backendParts, revealFrames, nil)
+		}
+		s.enrich(&rec)
+		rec.URL = s.Redactor.URL(rec.URL, "url", nil)
+		sum := Summarize(rec)
+		sum.Backend = bs
+		return send("request", sum)
+	}
+	release := func(now time.Time) error {
+		for len(queue) > 0 {
+			p := &queue[0]
+			if now.Before(p.deadline) && !s.BackendSummary(&p.rec, false, true, nil).HasServer() {
+				return nil
+			}
+			if err := emit(p.rec); err != nil {
+				return err
+			}
+			queue = queue[1:]
+		}
+		return nil
+	}
 	for {
 		select {
 		case <-r.Context().Done():
 			return
+		case now := <-tick:
+			if err := release(now); err != nil {
+				return
+			}
 		case <-heartbeat.C:
 			if _, err := fmt.Fprint(w, ": ping\n\n"); err != nil {
 				return
@@ -971,10 +1024,15 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				if len(sent) > 20000 {
 					sent = map[uint64]bool{rq.ID: true}
 				}
-				cp := *rq
-				s.enrich(&cp)
-				cp.URL = s.Redactor.URL(cp.URL, "url", nil)
-				if err := send("request", Summarize(cp)); err != nil {
+				if !wantBackend {
+					if err := emit(*rq); err != nil {
+						return
+					}
+					continue
+				}
+				now := time.Now()
+				queue = append(queue, pendingRequest{rec: *rq, deadline: now.Add(hosts.waitFor(rq, wait, now))})
+				if err := release(now); err != nil {
 					return
 				}
 			case store.KindFrame:
@@ -987,6 +1045,7 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 				}
 			case store.KindReset:
 				clear(sent)
+				queue = nil
 				if err := send("reset", map[string]string{"status": "cleared"}); err != nil {
 					return
 				}
@@ -1000,6 +1059,67 @@ func (s *Server) stream(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
+}
+
+type pendingRequest struct {
+	rec      model.Request
+	deadline time.Time
+}
+
+// backendHosts decides how long a streamed request should wait for its
+// backend data. Hosts that no instrumented backend has served (a CDN, a
+// Next.js server in front of the API) don't wait, so they don't hold up the
+// stream; log lines from `devpeek run` get a short grace period.
+type backendHosts struct {
+	s       *Server
+	checked time.Time
+	hosts   map[string]bool
+	anyHost bool // a server span without a Host: it could be any host
+	spans   bool
+	logOnly bool // a service that sends only log lines
+}
+
+// logGrace covers `devpeek run`, which ships log lines every 250ms.
+const logGrace = 700 * time.Millisecond
+
+func (h *backendHosts) waitFor(rq *model.Request, max time.Duration, now time.Time) time.Duration {
+	s := h.s
+	if !s.backendEnabled() || s.Backend.Empty() || rq.FromCache || !mayReachBackend(rq.ResourceType) {
+		return 0
+	}
+	if now.Sub(h.checked) > time.Second {
+		h.checked, h.hosts, h.anyHost, h.spans, h.logOnly = now, map[string]bool{}, false, false, false
+		for _, sp := range s.Backend.Spans(backend.SpanFilter{Kind: backend.KindServer, From: now.Add(-30 * time.Minute)}) {
+			h.spans = true
+			if sp.Host == "" {
+				h.anyHost = true
+			} else {
+				h.hosts[strings.ToLower(sp.Host)] = true
+			}
+		}
+		for _, svc := range s.Backend.Services() {
+			if svc.Spans == 0 && svc.Logs > 0 {
+				h.logOnly = true
+			}
+		}
+	}
+	if h.spans && (h.anyHost || h.hosts[strings.ToLower(rq.Host)]) {
+		return max
+	}
+	if h.logOnly || !h.spans {
+		return min(max, logGrace)
+	}
+	return 0
+}
+
+// mayReachBackend reports resource types that can be served by an app's own
+// backend (static assets usually aren't worth waiting for).
+func mayReachBackend(resourceType string) bool {
+	switch strings.ToLower(resourceType) {
+	case "stylesheet", "image", "media", "font", "script", "texttrack", "manifest", "websocket", "signedexchange", "cspviolationreport":
+		return false
+	}
+	return true
 }
 
 func matchFilter(f *store.Filter, r *model.Request) bool {

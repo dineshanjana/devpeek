@@ -36,7 +36,9 @@ Panics and stack traces are kept together as one entry.
 
 The command also gets DEVPEEK_ENDPOINT/DEVPEEK_TOKEN (used by the Go
 middleware) and, unless already set, OTEL_SERVICE_NAME and
-OTEL_EXPORTER_OTLP_ENDPOINT pointing at Devpeek's OpenTelemetry receiver.`,
+OTEL_EXPORTER_OTLP_ENDPOINT pointing at Devpeek's OpenTelemetry receiver
+(with OTEL_BSP_SCHEDULE_DELAY and OTEL_BLRP_SCHEDULE_DELAY at 200ms, so
+spans show up live instead of every 5 seconds).`,
 		Example: `  devpeek run -- go run ./cmd/api
   devpeek run --name web -- npm run dev
   devpeek run -- python manage.py runserver`,
@@ -259,6 +261,12 @@ func runService(name string, args []string, setEnv bool) (int, error) {
 		setIfUnset("OTEL_SERVICE_NAME", name)
 		var st api.StatusResponse
 		if c.Get(context.Background(), "/v1/status", nil, &st) == nil && st.Backend != nil && st.Backend.OTLP != "" {
+			if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") == "" {
+				// OpenTelemetry batches for 5s (spans) and 1s (logs) by default:
+				// too slow for live views. Only when the data goes to Devpeek.
+				setIfUnset("OTEL_BSP_SCHEDULE_DELAY", "200")
+				setIfUnset("OTEL_BLRP_SCHEDULE_DELAY", "200")
+			}
 			setIfUnset("OTEL_EXPORTER_OTLP_ENDPOINT", st.Backend.OTLP)
 			setIfUnset("OTEL_EXPORTER_OTLP_PROTOCOL", "http/protobuf")
 		}

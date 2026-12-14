@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/url"
@@ -16,6 +17,8 @@ import (
 	"github.com/spf13/cobra"
 
 	"github.com/dineshanjana/devpeek/internal/api"
+	"github.com/dineshanjana/devpeek/internal/backend"
+	"github.com/dineshanjana/devpeek/internal/client"
 	"github.com/dineshanjana/devpeek/internal/model"
 )
 
@@ -634,20 +637,41 @@ func firstLine(s string) string {
 
 func watchCmd() *cobra.Command {
 	var f filterFlags
-	var console bool
+	var console, withBackend, queries bool
+	var slow, wait time.Duration
 	cmd := &cobra.Command{
-		Use:     "watch",
-		Short:   "Stream requests live as they complete",
-		Example: "  devpeek watch\n  devpeek watch --type fetch,xhr --console",
+		Use:   "watch",
+		Short: "Stream requests live as they complete (--backend adds server and database time)",
+		Long: `Stream requests live as they complete.
+
+With --backend each request also shows the time spent in your server and in
+its database queries, with the slowest query, repeated queries (N+1) and
+backend errors underneath. Server and database time need a backend that
+reports it: the Go middleware (devpeek.Handler, devpeek.OpenDB) or
+OpenTelemetry. With only ` + "`devpeek run`" + `, backend errors from the logs are shown.`,
+		Example: "  devpeek watch\n  devpeek watch --type fetch,xhr --console\n  devpeek watch --backend\n  devpeek watch --backend --slow 500ms\n  devpeek watch --backend --queries -u api/",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			c, err := mustClient()
 			if err != nil {
 				return err
 			}
+			if queries {
+				withBackend = true
+			}
 			q := f.values()
 			q.Del("limit")
 			if console {
 				q.Set("console", "true")
+			}
+			if withBackend {
+				q.Set("backend", "true")
+				if queries {
+					q.Set("backend", "parts")
+				}
+				q.Set("wait", wait.String())
+				if f.typ == "" {
+					q.Set("type", "document,fetch,xhr") // scripts, images and styles never reach your backend
+				}
 			}
 			ctx, cancel := ctxWithSignals()
 			defer cancel()
@@ -656,11 +680,24 @@ func watchCmd() *cobra.Command {
 				return err
 			}
 			defer resp.Body.Close()
+			var stats watchStats
 			if !f.asJSON {
-				fmt.Println(dim("watching… (Ctrl+C to stop)"))
+				if withBackend {
+					fmt.Println(dim(backendWatchIntro(ctx, c)))
+					fmt.Println(backendWatchHeader())
+				} else {
+					fmt.Println(dim("watching… (Ctrl+C to stop)"))
+				}
 			}
-			return readSSE(ctx, resp.Body, func(event string, data []byte) {
+			slowMs := float64(slow) / float64(time.Millisecond)
+			err = readSSE(ctx, resp.Body, func(event string, data []byte) {
 				if f.asJSON {
+					if slow > 0 && event == "request" {
+						var r api.RequestSummary
+						if json.Unmarshal(data, &r) == nil && r.DurationMs < slowMs {
+							return
+						}
+					}
 					fmt.Printf("{\"event\":%q,\"data\":%s}\n", event, data)
 					return
 				}
@@ -668,6 +705,16 @@ func watchCmd() *cobra.Command {
 				case "request":
 					var r api.RequestSummary
 					if json.Unmarshal(data, &r) != nil {
+						return
+					}
+					if slow > 0 && r.DurationMs < slowMs {
+						return
+					}
+					if withBackend {
+						stats.add(r)
+						for _, l := range backendWatchLines(&r, queries, termWidth()) {
+							fmt.Println(l)
+						}
 						return
 					}
 					status := strconv.Itoa(r.Status)
@@ -694,11 +741,41 @@ func watchCmd() *cobra.Command {
 					fmt.Println(yellow("! some events were dropped (terminal too slow)"))
 				}
 			})
+			if withBackend && !f.asJSON {
+				for _, l := range stats.lines() {
+					fmt.Println(l)
+				}
+			}
+			if err != nil && ctx.Err() == nil {
+				return errors.New("lost the connection to Devpeek (it was stopped or exited)")
+			}
+			return err
 		},
 	}
 	f.bind(cmd, 0)
-	cmd.Flags().BoolVar(&console, "console", false, "also show console errors")
+	fl := cmd.Flags()
+	fl.BoolVar(&console, "console", false, "also show console errors")
+	fl.BoolVarP(&withBackend, "backend", "b", false, "show server and database time, the slowest query and backend errors for each request")
+	fl.BoolVar(&queries, "queries", false, "list every query and code section under each request (implies --backend)")
+	fl.DurationVar(&slow, "slow", 0, "only show requests that took at least this long (e.g. 500ms)")
+	fl.DurationVar(&wait, "wait", time.Second, "with --backend: how long to wait for a request's backend data before printing it")
 	return cmd
+}
+
+// backendWatchIntro names the connected backends, or says how to connect one.
+func backendWatchIntro(ctx context.Context, c *client.Client) string {
+	var res struct {
+		Items []backend.Service `json:"items"`
+	}
+	if err := c.Get(ctx, "/v1/backend/services", nil, &res); err != nil || len(res.Items) == 0 {
+		return "Watching (Ctrl+C to stop) · no backend connected yet: SERVER and DB fill in once your backend uses\n" +
+			"devpeek.Handler / devpeek.OpenDB or OpenTelemetry; `devpeek run` adds backend errors from its logs"
+	}
+	var names []string
+	for _, s := range res.Items {
+		names = append(names, s.Name+" ("+strings.Join(s.Sources, ", ")+")")
+	}
+	return "Watching · backend: " + strings.Join(names, ", ") + " · Ctrl+C to stop"
 }
 
 func readSSE(ctx context.Context, r io.Reader, fn func(event string, data []byte)) error {

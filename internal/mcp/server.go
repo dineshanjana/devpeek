@@ -62,13 +62,16 @@ func (t *tools) register(s *sdk.Server) {
 	sdk.AddTool(s, &sdk.Tool{
 		Name: "get_recent_requests",
 		Description: "List recent network requests (newest kept, chronological) as compact summaries: " +
-			"id, method, URL, status, duration, type, error. Filter by method, status, host, type, tab, URL text or time window. " +
-			"Use get_request_details for headers, bodies and the source line that sent a request.",
+			"id, method, URL, status, duration, type, error. When the app's backend reports to Devpeek, each request also has " +
+			"\"backend\": server_ms, db_ms, queries, the slowest query or code section, a repeated query (N+1) and the backend error. " +
+			"Filter by method, status, host, type, tab, URL text or time window. " +
+			"Use get_request_details for headers, bodies and the source line that sent a request, get_request_trace for the full backend timeline.",
 		Annotations: readOnly("Recent requests"),
 	}, t.recentRequests)
 	sdk.AddTool(s, &sdk.Tool{
 		Name: "get_failed_requests",
-		Description: "List failed requests: HTTP 4xx/5xx, network errors, CORS failures and blocked requests. " +
+		Description: "List failed requests: HTTP 4xx/5xx, network errors, CORS failures and blocked requests, " +
+			"with the backend's error and timing when the backend reports to Devpeek. " +
 			"Canceled requests are excluded unless include_canceled is true. Start debugging here.",
 		Annotations: readOnly("Failed requests"),
 	}, t.failedRequests)
@@ -221,6 +224,7 @@ func (t *tools) recentRequests(ctx context.Context, _ *sdk.CallToolRequest, in r
 	setIf(q, "type", in.Type)
 	setIf(q, "tab", in.Tab)
 	setIf(q, "url", in.URLContains)
+	q.Set("backend", "true")
 	var res api.ListResponse[api.RequestSummary]
 	if err := get(ctx, "/v1/requests", q, &res); err != nil {
 		return failure(err)
@@ -234,6 +238,7 @@ func (t *tools) failedRequests(ctx context.Context, _ *sdk.CallToolRequest, in f
 	if in.IncludeCanceled {
 		q.Set("include_canceled", "true")
 	}
+	q.Set("backend", "true")
 	var res api.ListResponse[api.RequestSummary]
 	if err := get(ctx, "/v1/errors", q, &res); err != nil {
 		return failure(err)

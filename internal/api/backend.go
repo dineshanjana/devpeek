@@ -286,6 +286,52 @@ func (s *Server) Link(rec *model.Request) backend.Link {
 	return s.Backend.Link(br, claimed)
 }
 
+// BackendSummary condenses the backend work behind a captured request:
+// server and database time, the slowest part, repeated queries and errors.
+// Text from the backend is redacted unless reveal is set. It returns nil when
+// no backend data is linked.
+func (s *Server) BackendSummary(rec *model.Request, parts, reveal bool, rep *redact.Report) *backend.Summary {
+	if !s.backendEnabled() || s.Backend.Empty() {
+		return nil
+	}
+	sum := backend.Summarize(s.Link(rec), parts)
+	if sum == nil || reveal {
+		return sum
+	}
+	rd := s.Redactor
+	part := func(p *backend.Part, path string) {
+		if p.Kind == backend.KindDB {
+			p.Label = rd.LogText(p.Label, path+".query", rep)
+		} else {
+			p.Label = rd.LogText(p.Label, path+".label", rep)
+		}
+		p.Error = rd.LogText(p.Error, path+".error", rep)
+	}
+	sum.Error = rd.LogText(sum.Error, "backend.error", rep)
+	if sum.Slowest != nil {
+		part(sum.Slowest, "backend.slowest")
+	}
+	if sum.Repeated != nil {
+		sum.Repeated.Query = rd.LogText(sum.Repeated.Query, "backend.repeated.query", rep)
+	}
+	for i := range sum.Parts {
+		part(&sum.Parts[i], "backend.parts")
+	}
+	return sum
+}
+
+// backendParam reads the "backend" query parameter: "true" adds backend
+// summaries, "parts" also lists every query and code section.
+func backendParam(v string) (want, parts bool) {
+	switch v {
+	case "true", "1":
+		return true, false
+	case "parts":
+		return true, true
+	}
+	return false, false
+}
+
 func (s *Server) backendDetail(rec *model.Request, reveal bool, maxLogs, maxChildren int, rep *redact.Report) *BackendDetail {
 	if !s.backendEnabled() || s.Backend.Empty() {
 		return nil

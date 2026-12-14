@@ -41,7 +41,7 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/replay` | `curl` and `replay`: rebuild a captured request |
 | `internal/snapshot`, `internal/snapdiff`, `internal/textdiff` | Saved snapshots and the before/after `diff` |
 | `internal/har` | HAR 1.2 export |
-| `internal/backend` | Backend spans and logs: store, request linking, log-line parser, OTLP decoder |
+| `internal/backend` | Backend spans and logs: store, request linking, per-request summaries (server/DB time, N+1), log-line parser, OTLP decoder |
 | `internal/traffic` | Loads redacted traffic for the generators: the daemon's export, a saved snapshot or a history session |
 | `internal/schema` | JSON shape inference (required fields, formats, nullability, maps) with key order kept |
 | `internal/apispec` | Captured requests → operations → OpenAPI 3.1 |
@@ -52,7 +52,7 @@ DEVPEEK_HOME=/tmp/devpeek-dev go run ./cmd/devpeek start --foreground --headless
 | `internal/capsule` | Bug capsule format, Markdown issue body and the self-contained HTML viewer |
 | `internal/history` | On-disk sessions (gzip JSON Lines): recorder, list, search, retention |
 | `internal/agentsetup` | Claude Code hook (status line, settings merge) and the CLAUDE.md/AGENTS.md snippet |
-| `middleware/` | Go middleware (**separate module, standard library only**: apps import it without pulling in the CLI's dependencies) |
+| `middleware/` | Go middleware (**separate module, standard library only**: apps import it without pulling in the CLI's dependencies). `sql.go` is `devpeek.OpenDB`: a `database/sql` driver wrapper that must behave exactly like the driver it wraps (it mirrors database/sql's fallbacks); `go test -run '^$' -bench . ./middleware` measures its overhead |
 | `examples/demo` | Demo app (separate module, uses the middleware) |
 | `npm/` | npm packages: the `@devpeek/cli` launcher and the script that builds the per-platform binary packages from a release |
 

@@ -58,6 +58,9 @@ type RequestSummary struct {
 	Action     string      `json:"action,omitempty"` // server action function name, when known
 	// WebSocket holds frame counts for websocket connections.
 	WebSocket *model.WSStats `json:"websocket,omitempty"`
+	// Backend condenses the server-side work behind the request (server and
+	// database time, slowest part, errors). Only filled when asked for.
+	Backend *backend.Summary `json:"backend,omitempty"`
 }
 
 // ListResponse wraps every list result.
