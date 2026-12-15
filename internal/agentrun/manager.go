@@ -75,6 +75,49 @@ type Manager struct {
 	projects  map[string]string // host -> folder the user chose in the panel
 	agents    []Agent
 	agentsAt  time.Time
+	bg        tracker // running turns and file cleanups, waited for by Close
+}
+
+// tracker counts running goroutines and lets a caller wait, with a time
+// limit, until none are left. Unlike sync.WaitGroup it allows new work to
+// start while someone waits.
+type tracker struct {
+	mu   sync.Mutex
+	n    int
+	idle chan struct{}
+}
+
+func (t *tracker) add() {
+	t.mu.Lock()
+	if t.n == 0 {
+		t.idle = make(chan struct{})
+	}
+	t.n++
+	t.mu.Unlock()
+}
+
+func (t *tracker) done() {
+	t.mu.Lock()
+	t.n--
+	if t.n == 0 {
+		close(t.idle)
+	}
+	t.mu.Unlock()
+}
+
+// wait returns when nothing is running or after d.
+func (t *tracker) wait(d time.Duration) {
+	t.mu.Lock()
+	if t.n == 0 {
+		t.mu.Unlock()
+		return
+	}
+	ch := t.idle
+	t.mu.Unlock()
+	select {
+	case <-ch:
+	case <-time.After(d):
+	}
 }
 
 // Conversation is a chat between the user and one agent in one project.
@@ -92,6 +135,8 @@ type Conversation struct {
 	seq        int
 	textOpen   bool
 	running    bool
+	closed     bool    // discarded: no new turns, its process is stopped
+	turns      tracker // the running turn, waited for before its files are removed
 	allowEdits bool
 	allowed    map[string]bool
 	proc       *process
@@ -388,15 +433,25 @@ func (m *Manager) Send(ctx context.Context, msg Message) (string, error) {
 	if msg.Image != "" {
 		c.lastImage = msg.Image
 	}
+	if c.closed {
+		m.mu.Unlock()
+		return "", errors.New("the chat was closed: send your message again")
+	}
 	if c.running {
 		m.mu.Unlock()
 		return "", errors.New("the agent is still working: wait, or press Stop")
 	}
 	c.running = true
+	c.turns.add()
+	m.bg.add()
 	m.mu.Unlock()
 
 	c.emit(Event{Type: "user", Text: clip(msg.Display, 4000), Attach: msg.Attach})
-	go m.turn(c, ag, msg)
+	go func() {
+		defer m.bg.done()
+		defer c.turns.done()
+		m.turn(c, ag, msg)
+	}()
 	return c.ID, nil
 }
 
@@ -489,6 +544,12 @@ func (m *Manager) claudeTurn(c *Conversation, ag Agent, msg Message) error {
 }
 
 func (m *Manager) startClaude(c *Conversation, ag Agent) (*process, error) {
+	m.mu.Lock()
+	closed := c.closed
+	m.mu.Unlock()
+	if closed {
+		return nil, errors.New("the chat was closed")
+	}
 	dir := filepath.Join(m.opts.Dir, c.ID)
 	if err := os.MkdirAll(dir, 0o700); err != nil {
 		return nil, err
@@ -536,7 +597,12 @@ func (m *Manager) startClaude(c *Conversation, ag Agent) (*process, error) {
 	}
 	m.mu.Lock()
 	c.proc = p
+	closed = c.closed
 	m.mu.Unlock()
+	if closed { // the chat was closed while the agent was starting
+		p.stopped.Store(true)
+		killTree(p.cmd.Process)
+	}
 
 	parser := &claudeParser{}
 	go func() {
@@ -618,7 +684,12 @@ func (m *Manager) codexTurn(c *Conversation, ag Agent, msg Message) error {
 	}
 	m.mu.Lock()
 	c.proc = p
+	closed := c.closed
 	m.mu.Unlock()
+	if closed { // the chat was closed while the agent was starting
+		p.stopped.Store(true)
+		killTree(p.cmd.Process)
+	}
 	parser := &codexParser{}
 	go func() {
 		m.read(c, stdout, func(line []byte) []Event {
@@ -757,6 +828,7 @@ func (m *Manager) discard(c *Conversation) {
 	m.mu.Lock()
 	p := c.proc
 	c.proc = nil
+	c.closed = true
 	if c.idleT != nil {
 		c.idleT.Stop()
 	}
@@ -767,13 +839,17 @@ func (m *Manager) discard(c *Conversation) {
 	}
 	m.denyPending(c, "the chat was closed")
 	if m.opts.Dir != "" {
+		m.bg.add()
 		go func() {
+			defer m.bg.done()
 			if p != nil {
 				select {
 				case <-p.exited:
 				case <-time.After(5 * time.Second):
 				}
 			}
+			// A turn that was starting may still write the chat's files.
+			c.turns.wait(10 * time.Second)
 			_ = os.RemoveAll(filepath.Join(m.opts.Dir, c.ID))
 		}()
 	}
@@ -791,6 +867,9 @@ func (m *Manager) Close() {
 	for _, c := range cs {
 		m.discard(c)
 	}
+	// Let stopped turns finish and their files be removed, but never hold up
+	// shutdown for long.
+	m.bg.wait(15 * time.Second)
 }
 
 // ---- events ----
