@@ -2,5 +2,5 @@
 package version
 
 // Version is overridden at build time:
-// go build -ldflags "-X github.com/dineshanjana/devpeek/internal/version.Version=1.0.0"
-var Version = "1.0.0"
+// go build -ldflags "-X github.com/dineshanjana/devpeek/internal/version.Version=1.1.0"
+var Version = "1.1.0"
