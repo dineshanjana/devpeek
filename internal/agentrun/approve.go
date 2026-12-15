@@ -137,9 +137,26 @@ func resolve(p string) string {
 	}
 }
 
+// rel shortens p to a path relative to the project folder when it is inside
+// it. Symbolic links are resolved on both sides first if the plain paths
+// don't match: an agent may report a file by its real path (on macOS
+// /private/var/… for /var/…) while the project was opened through a link.
 func rel(project, p string) string {
-	if r, err := filepath.Rel(project, p); err == nil && !strings.HasPrefix(r, "..") {
-		return filepath.ToSlash(r)
+	if project == "" || !filepath.IsAbs(p) {
+		return p
+	}
+	under := func(root, target string) (string, bool) {
+		r, err := filepath.Rel(root, target)
+		if err != nil || r == ".." || strings.HasPrefix(r, ".."+string(filepath.Separator)) || filepath.IsAbs(r) {
+			return "", false
+		}
+		return filepath.ToSlash(r), true
+	}
+	if r, ok := under(filepath.Clean(project), filepath.Clean(p)); ok {
+		return r
+	}
+	if r, ok := under(resolve(filepath.Clean(project)), resolve(filepath.Clean(p))); ok {
+		return r
 	}
 	return p
 }
